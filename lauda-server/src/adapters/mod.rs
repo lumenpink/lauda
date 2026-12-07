@@ -1,8 +1,10 @@
 pub mod caldav;
 pub mod carddav;
+pub mod embedding_provider;
 pub mod http;
 pub mod in_memory;
 pub mod maildir;
+pub mod ollama_embedding;
 pub mod sqlite_calendar;
 pub mod sqlite_contacts;
 pub mod sqlite_index;

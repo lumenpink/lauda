@@ -669,9 +669,7 @@ impl SqliteIndexStore {
         query: &str,
         limit: usize,
     ) -> Result<Vec<MessageEnvelope>, rusqlite::Error> {
-        let model_path = std::env::var("LAUDA_MODEL_PATH")
-            .unwrap_or_else(|_| "models/multilingual-e5-small".to_string());
-        let provider = lauda_index::DynamicEmbeddingProvider::from_path_strict(&model_path)
+        let provider = crate::adapters::embedding_provider::resolve_embedding_provider()
             .map_err(rusqlite::Error::InvalidParameterName)?;
         self.search_hybrid_with_provider(mailbox, query, limit, &provider)
     }

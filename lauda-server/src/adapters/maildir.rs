@@ -323,9 +323,7 @@ impl MaildirBackend {
                 interval_secs
             );
 
-            let model_path = std::env::var("LAUDA_MODEL_PATH")
-                .unwrap_or_else(|_| "models/multilingual-e5-small".to_string());
-            match lauda_index::DynamicEmbeddingProvider::from_path_strict(&model_path) {
+            match crate::adapters::embedding_provider::resolve_embedding_provider() {
                 Ok(startup_provider) => {
                     if let Some(ref store) = self.sqlite_index
                         && let Ok(purged) =
@@ -985,9 +983,7 @@ impl MaildirBackend {
             return;
         }
 
-        let model_path = std::env::var("LAUDA_MODEL_PATH")
-            .unwrap_or_else(|_| "models/multilingual-e5-small".to_string());
-        let provider = match lauda_index::DynamicEmbeddingProvider::from_path_strict(&model_path) {
+        let provider = match crate::adapters::embedding_provider::resolve_embedding_provider() {
             Ok(p) => p,
             Err(err) => {
                 tracing::error!(
@@ -1656,9 +1652,7 @@ impl MailBackend for MaildirBackend {
             }
 
             let mut index = lauda_index::MessageIndex::new();
-            let model_path = std::env::var("LAUDA_MODEL_PATH")
-                .unwrap_or_else(|_| "models/multilingual-e5-small".to_string());
-            let provider = lauda_index::DynamicEmbeddingProvider::from_path_strict(&model_path)
+            let provider = crate::adapters::embedding_provider::resolve_embedding_provider()
                 .map_err(|e| {
                     BackendError::Internal(format!("Provedor neural indisponível: {e}"))
                 })?;
