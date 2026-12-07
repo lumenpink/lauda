@@ -671,7 +671,8 @@ impl SqliteIndexStore {
     ) -> Result<Vec<MessageEnvelope>, rusqlite::Error> {
         let model_path = std::env::var("LAUDA_MODEL_PATH")
             .unwrap_or_else(|_| "models/multilingual-e5-small".to_string());
-        let provider = lauda_index::DynamicEmbeddingProvider::from_path_or_fallback(&model_path);
+        let provider = lauda_index::DynamicEmbeddingProvider::from_path_strict(&model_path)
+            .map_err(rusqlite::Error::InvalidParameterName)?;
         self.search_hybrid_with_provider(mailbox, query, limit, &provider)
     }
 
@@ -684,7 +685,9 @@ impl SqliteIndexStore {
         provider: &impl lauda_index::EmbeddingProvider,
     ) -> Result<Vec<MessageEnvelope>, rusqlite::Error> {
         let parsed = lauda_index::parse_query(query);
-        let query_vec = provider.embed_query(query);
+        let query_vec = provider
+            .try_embed_query(query)
+            .map_err(rusqlite::Error::InvalidParameterName)?;
 
         // 1. Canal Léxico: Top 50 UIDs via índice invertido relacional (BM25)
         // Filtra stop words comuns para evitar ruído falso de preposições no índice invertido

@@ -325,18 +325,26 @@ impl MaildirBackend {
 
             let model_path = std::env::var("LAUDA_MODEL_PATH")
                 .unwrap_or_else(|_| "models/multilingual-e5-small".to_string());
-            let startup_provider =
-                lauda_index::DynamicEmbeddingProvider::from_path_or_fallback(&model_path);
-            if let Some(ref store) = self.sqlite_index
-                && let Ok(purged) =
-                    store.purge_mismatched_dimensions(startup_provider.embedding_dim())
-                && purged > 0
-            {
-                tracing::info!(
-                    "Expurgados {} documentos com dimensão divergente (esperado: {}d); reindexação agendada",
-                    purged,
-                    startup_provider.embedding_dim()
-                );
+            match lauda_index::DynamicEmbeddingProvider::from_path_strict(&model_path) {
+                Ok(startup_provider) => {
+                    if let Some(ref store) = self.sqlite_index
+                        && let Ok(purged) =
+                            store.purge_mismatched_dimensions(startup_provider.embedding_dim())
+                        && purged > 0
+                    {
+                        tracing::info!(
+                            "Expurgados {} documentos com dimensão divergente (esperado: {}d); reindexação agendada",
+                            purged,
+                            startup_provider.embedding_dim()
+                        );
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        "Provedor neural indisponível na inicialização ({}); mantendo índice atual até recuperação",
+                        err
+                    );
+                }
             }
 
             loop {
@@ -346,33 +354,15 @@ impl MaildirBackend {
                         let (_, uid_to_prefix) = self.load_uid_maps(&dir);
                         let active_uids: HashSet<u32> = uid_to_prefix.keys().copied().collect();
 
-                        if let Some(ref store) = self.sqlite_index
-                            && let Ok(reconcile) = store.reconcile_mailbox(mailbox, &active_uids)
-                        {
-                            // 1. Expurgo de mensagens excluídas
-                            for del_uid in reconcile.to_remove {
-                                let _ = store.remove_document(mailbox, del_uid);
-                            }
-
-                            // 2. Indexação em lotes com prioridade decrescente
-                            let model_path = std::env::var("LAUDA_MODEL_PATH")
-                                .unwrap_or_else(|_| "models/multilingual-e5-small".to_string());
-                            let provider =
-                                lauda_index::DynamicEmbeddingProvider::from_path_or_fallback(
-                                    &model_path,
-                                );
-                            for chunk in reconcile.to_index.chunks(25) {
-                                for &uid in chunk {
-                                    if let Some(msg) = Self::read_message_static(&dir, uid) {
-                                        let mut temp_index = lauda_index::MessageIndex::new();
-                                        temp_index.index_message_semantic(mailbox, &msg, &provider);
-                                        if let Some(doc) = temp_index.documents().get(&uid) {
-                                            let _ = store.save_document(mailbox, doc, 0);
-                                        }
-                                    }
-                                }
-                                tokio::time::sleep(Duration::from_millis(15)).await;
-                            }
+                        if let Some(ref store) = self.sqlite_index {
+                            Self::reconcile_and_index_mailbox(
+                                store,
+                                mailbox,
+                                &dir,
+                                &active_uids,
+                                true,
+                            )
+                            .await;
                         }
                     }
                 }
@@ -454,24 +444,15 @@ impl MaildirBackend {
                             if let Ok(dir) = self.resolve_mailbox_dir(mailbox) {
                                 let (_, uid_to_prefix) = self.load_uid_maps(&dir);
                                 let active_uids: HashSet<u32> = uid_to_prefix.keys().copied().collect();
-                                if let Some(ref store) = self.sqlite_index
-                                    && let Ok(reconcile) = store.reconcile_mailbox(mailbox, &active_uids)
-                                {
-                                    for del_uid in reconcile.to_remove {
-                                        let _ = store.remove_document(mailbox, del_uid);
-                                    }
-                                    let provider = lauda_index::SimpleCpuEmbeddingProvider;
-                                    for chunk in reconcile.to_index.chunks(25) {
-                                        for &uid in chunk {
-                                            if let Some(msg) = Self::read_message_static(&dir, uid) {
-                                                let mut temp_index = lauda_index::MessageIndex::new();
-                                                temp_index.index_message_semantic(mailbox, &msg, &provider);
-                                                if let Some(doc) = temp_index.documents().get(&uid) {
-                                                    let _ = store.save_document(mailbox, doc, 0);
-                                                }
-                                            }
-                                        }
-                                    }
+                                if let Some(ref store) = self.sqlite_index {
+                                    Self::reconcile_and_index_mailbox(
+                                        store,
+                                        mailbox,
+                                        &dir,
+                                        &active_uids,
+                                        false,
+                                    )
+                                    .await;
                                 }
 
                                 // Emite o evento mailbox_updated sempre que o inotify estabilizar uma alteração no Maildir,
@@ -981,6 +962,69 @@ impl MaildirBackend {
         let (file_path, _, is_read, is_flagged) = Self::find_message_file_static(dir, uid)?;
         let bytes = std::fs::read(&file_path).ok()?;
         Self::parse_rfc5322_into_message(uid, is_read, is_flagged, &bytes)
+    }
+
+    /// Reconcilia exclusões e indexa mensagens pendentes usando estritamente o provedor neural.
+    /// Em falha do provedor, mantém os UIDs pendentes sem gravar vetores sintéticos/nulos.
+    async fn reconcile_and_index_mailbox(
+        store: &SqliteIndexStore,
+        mailbox: &str,
+        dir: &Path,
+        active_uids: &HashSet<u32>,
+        sleep_between_chunks: bool,
+    ) {
+        let Ok(reconcile) = store.reconcile_mailbox(mailbox, active_uids) else {
+            return;
+        };
+
+        for del_uid in reconcile.to_remove {
+            let _ = store.remove_document(mailbox, del_uid);
+        }
+
+        if reconcile.to_index.is_empty() {
+            return;
+        }
+
+        let model_path = std::env::var("LAUDA_MODEL_PATH")
+            .unwrap_or_else(|_| "models/multilingual-e5-small".to_string());
+        let provider = match lauda_index::DynamicEmbeddingProvider::from_path_strict(&model_path) {
+            Ok(p) => p,
+            Err(err) => {
+                tracing::error!(
+                    "Provedor neural indisponível para '{}' ({}); {} mensagens mantidas pendentes",
+                    mailbox,
+                    err,
+                    reconcile.to_index.len()
+                );
+                return;
+            }
+        };
+
+        for chunk in reconcile.to_index.chunks(25) {
+            for &uid in chunk {
+                if let Some(msg) = Self::read_message_static(dir, uid) {
+                    let mut temp_index = lauda_index::MessageIndex::new();
+                    match temp_index.index_message_semantic_strict(mailbox, &msg, &provider) {
+                        Ok(()) => {
+                            if let Some(doc) = temp_index.documents().get(&uid) {
+                                let _ = store.save_document(mailbox, doc, 0);
+                            }
+                        }
+                        Err(err) => {
+                            tracing::warn!(
+                                "Falha ao vetorizar UID {} em '{}': {}; mantido pendente",
+                                uid,
+                                mailbox,
+                                err
+                            );
+                        }
+                    }
+                }
+            }
+            if sleep_between_chunks {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+        }
     }
 }
 
@@ -1614,12 +1658,16 @@ impl MailBackend for MaildirBackend {
             let mut index = lauda_index::MessageIndex::new();
             let model_path = std::env::var("LAUDA_MODEL_PATH")
                 .unwrap_or_else(|_| "models/multilingual-e5-small".to_string());
-            let provider =
-                lauda_index::DynamicEmbeddingProvider::from_path_or_fallback(&model_path);
+            let provider = lauda_index::DynamicEmbeddingProvider::from_path_strict(&model_path)
+                .map_err(|e| {
+                    BackendError::Internal(format!("Provedor neural indisponível: {e}"))
+                })?;
 
             for env in &envelopes {
                 if let Ok(msg) = self.get_message(username, mailbox, env.uid).await {
-                    index.index_message_semantic(mailbox, &msg, &provider);
+                    index
+                        .index_message_semantic_strict(mailbox, &msg, &provider)
+                        .map_err(BackendError::Internal)?;
                 }
             }
 

@@ -1,3 +1,4 @@
+use lauda_index::SimpleCpuEmbeddingProvider;
 use lauda_server::adapters::sqlite_index::SqliteIndexStore;
 use tempfile::tempdir;
 
@@ -57,7 +58,7 @@ fn test_search_bm25_retrieval_and_ranking() {
     }
 
     let results = store
-        .search_hybrid("INBOX", "orcamento", 10)
+        .search_hybrid_with_provider("INBOX", "orcamento", 10, &SimpleCpuEmbeddingProvider)
         .expect("search hybrid");
     assert!(
         results.iter().any(|r| r.uid == 4242),
@@ -115,7 +116,7 @@ fn test_search_bm25_mutation_ordering_and_mailbox_isolation() {
     }
 
     let results = store
-        .search_hybrid("INBOX", "relatorio", 10)
+        .search_hybrid_with_provider("INBOX", "relatorio", 10, &SimpleCpuEmbeddingProvider)
         .expect("search hybrid");
 
     // Valida isolamento de caixa postal (doc 3 da Sent não pode aparecer)
@@ -230,7 +231,7 @@ fn test_mutation_covering_index_multi_term_and_empty_terms() {
 
     // Busca multi-termo: doc 10 deve ser ranqueado à frente do doc 20 pela soma de TF
     let results = store
-        .search_hybrid("INBOX", "contrato aditivo", 10)
+        .search_hybrid_with_provider("INBOX", "contrato aditivo", 10, &SimpleCpuEmbeddingProvider)
         .expect("search hybrid multi-term");
     assert!(
         results.len() >= 2,
@@ -244,7 +245,12 @@ fn test_mutation_covering_index_multi_term_and_empty_terms() {
 
     // Busca com termo inexistente: retorna vazio sem panic
     let empty_results = store
-        .search_hybrid("INBOX", "inexistente_xyz_123", 10)
+        .search_hybrid_with_provider(
+            "INBOX",
+            "inexistente_xyz_123",
+            10,
+            &SimpleCpuEmbeddingProvider,
+        )
         .expect("search hybrid empty");
     assert!(
         empty_results.is_empty(),
@@ -286,7 +292,7 @@ fn test_mutation_sqlite_covering_index_cardinality_stress() {
     }
 
     let results = store
-        .search_hybrid("INBOX", "lisiane", 10)
+        .search_hybrid_with_provider("INBOX", "lisiane", 10, &SimpleCpuEmbeddingProvider)
         .expect("search hybrid lisiane");
     assert_eq!(
         results.len(),

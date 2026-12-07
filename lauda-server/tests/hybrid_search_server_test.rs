@@ -61,9 +61,9 @@ fn test_sqlite_search_hybrid_conceptual_and_bm25() {
         store.save_document("INBOX", doc, 0).expect("salvar doc");
     }
 
-    // Deve chamar search_hybrid e retornar o e-mail 10 no topo
+    // Deve chamar search_hybrid_with_provider e retornar o e-mail 10 no topo
     let results = store
-        .search_hybrid("INBOX", "resultado de exame de sangue", 10)
+        .search_hybrid_with_provider("INBOX", "resultado de exame de sangue", 10, &provider)
         .expect("executar search_hybrid no SQLite");
 
     assert!(

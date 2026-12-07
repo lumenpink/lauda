@@ -23,6 +23,21 @@ pub trait EmbeddingProvider: Send + Sync {
         self.embed(passage)
     }
 
+    /// Gera embedding propagando erro em vez de degradar silenciosamente.
+    fn try_embed(&self, text: &str) -> Result<Vec<f32>, String> {
+        Ok(self.embed(text))
+    }
+
+    /// Gera embedding de consulta propagando erro do provedor.
+    fn try_embed_query(&self, query: &str) -> Result<Vec<f32>, String> {
+        self.try_embed(query)
+    }
+
+    /// Gera embedding de passagem propagando erro do provedor.
+    fn try_embed_passage(&self, passage: &str) -> Result<Vec<f32>, String> {
+        self.try_embed(passage)
+    }
+
     /// Dimensão vetorial gerada por este provedor (ex: 384 para e5-small, 768 para e5-base).
     fn embedding_dim(&self) -> usize {
         384
@@ -60,6 +75,20 @@ impl<P: EmbeddingProvider> EmbeddingProvider for E5InstructionProvider<P> {
         let formatted = format!("passage: {}", passage.trim());
         self.inner.embed(&formatted)
     }
+
+    fn try_embed(&self, text: &str) -> Result<Vec<f32>, String> {
+        self.inner.try_embed(text)
+    }
+
+    fn try_embed_query(&self, query: &str) -> Result<Vec<f32>, String> {
+        let formatted = format!("query: {}", query.trim());
+        self.inner.try_embed(&formatted)
+    }
+
+    fn try_embed_passage(&self, passage: &str) -> Result<Vec<f32>, String> {
+        let formatted = format!("passage: {}", passage.trim());
+        self.inner.try_embed(&formatted)
+    }
 }
 
 /// Provedor dinâmico que carrega modelo neural se presente ou utiliza fallback gracioso.
@@ -93,14 +122,15 @@ impl DynamicEmbeddingProvider {
         PROVIDER_CACHE.read().map(|guard| guard.len()).unwrap_or(0)
     }
 
-    pub fn from_path_or_fallback<P: AsRef<Path>>(path: P) -> Self {
+    /// Carrega o provedor neural estritamente; nunca faz fallback silencioso para `SimpleCpu`.
+    pub fn from_path_strict<P: AsRef<Path>>(path: P) -> Result<Self, String> {
         let p = path.as_ref();
         let cache_key = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
 
         if let Ok(guard) = PROVIDER_CACHE.read()
             && let Some(cached) = guard.get(&cache_key)
         {
-            return cached.clone();
+            return Ok(cached.clone());
         }
 
         let (weights, tokenizer) = if p.is_dir() {
@@ -110,27 +140,33 @@ impl DynamicEmbeddingProvider {
             (p.to_path_buf(), parent.join("tokenizer.json"))
         };
 
-        if weights.exists() && tokenizer.exists() {
-            #[cfg(feature = "candle")]
-            {
-                match crate::candle_provider::CandleEmbeddingProvider::load(p) {
-                    Ok(provider) => {
-                        let instance = Self::Neural(std::sync::Arc::new(provider));
-                        if let Ok(mut guard) = PROVIDER_CACHE.write() {
-                            guard.insert(cache_key, instance.clone());
-                        }
-                        instance
-                    }
-                    Err(_) => Self::Fallback(SimpleCpuEmbeddingProvider),
-                }
-            }
-            #[cfg(not(feature = "candle"))]
-            {
-                Self::Fallback(SimpleCpuEmbeddingProvider)
-            }
-        } else {
-            Self::Fallback(SimpleCpuEmbeddingProvider)
+        if !(weights.exists() && tokenizer.exists()) {
+            return Err(format!(
+                "Arquivos do modelo neural ausentes em '{}'",
+                p.display()
+            ));
         }
+
+        #[cfg(feature = "candle")]
+        {
+            let provider = crate::candle_provider::CandleEmbeddingProvider::load(p)?;
+            let instance = Self::Neural(std::sync::Arc::new(provider));
+            if let Ok(mut guard) = PROVIDER_CACHE.write() {
+                guard.insert(cache_key, instance.clone());
+            }
+            Ok(instance)
+        }
+        #[cfg(not(feature = "candle"))]
+        {
+            Err(
+                "Suporte ao motor neural desativado neste binário (feature candle ausente)"
+                    .to_string(),
+            )
+        }
+    }
+
+    pub fn from_path_or_fallback<P: AsRef<Path>>(path: P) -> Self {
+        Self::from_path_strict(path).unwrap_or(Self::Fallback(SimpleCpuEmbeddingProvider))
     }
 
     pub fn is_fallback(&self) -> bool {
@@ -169,6 +205,27 @@ impl EmbeddingProvider for DynamicEmbeddingProvider {
         match self {
             Self::Fallback(p) => p.embed_passage(passage),
             Self::Neural(p) => p.embed_passage(passage),
+        }
+    }
+
+    fn try_embed(&self, text: &str) -> Result<Vec<f32>, String> {
+        match self {
+            Self::Fallback(p) => p.try_embed(text),
+            Self::Neural(p) => p.try_embed(text),
+        }
+    }
+
+    fn try_embed_query(&self, query: &str) -> Result<Vec<f32>, String> {
+        match self {
+            Self::Fallback(p) => p.try_embed_query(query),
+            Self::Neural(p) => p.try_embed_query(query),
+        }
+    }
+
+    fn try_embed_passage(&self, passage: &str) -> Result<Vec<f32>, String> {
+        match self {
+            Self::Fallback(p) => p.try_embed_passage(passage),
+            Self::Neural(p) => p.try_embed_passage(passage),
         }
     }
 }
@@ -488,15 +545,7 @@ impl MessageIndex {
         self.documents.insert(uid, doc);
     }
 
-    /// Indexa uma nova mensagem com dissecação semântica Urupema e geração de embeddings por segmento.
-    pub fn index_message_semantic(
-        &mut self,
-        mailbox: &str,
-        msg: &Message,
-        provider: &dyn EmbeddingProvider,
-    ) {
-        self.index_message(mailbox, msg);
-
+    fn prepare_segments(msg: &Message) -> Vec<urupema::domain::EmailSegment> {
         let headers = HeaderMeta {
             from: Some(msg.envelope.sender.clone()),
             to: None,
@@ -516,7 +565,18 @@ impl MessageIndex {
         }
 
         let config = SegmentationConfig::default();
-        let segments = segment_email(Some(&headers), &full_body, &config);
+        segment_email(Some(&headers), &full_body, &config)
+    }
+
+    /// Indexa uma nova mensagem com dissecação semântica Urupema e geração de embeddings por segmento.
+    pub fn index_message_semantic(
+        &mut self,
+        mailbox: &str,
+        msg: &Message,
+        provider: &dyn EmbeddingProvider,
+    ) {
+        self.index_message(mailbox, msg);
+        let segments = Self::prepare_segments(msg);
 
         let mut segment_embeddings = Vec::new();
         for segment in segments {
@@ -531,6 +591,32 @@ impl MessageIndex {
         if let Some(doc) = self.documents.get_mut(&msg.envelope.uid) {
             doc.segment_embeddings = segment_embeddings;
         }
+    }
+
+    /// Indexa semanticamente uma mensagem propagando erro se o provedor falhar.
+    /// Em caso de erro, não grava `segment_embeddings` parciais ou nulos.
+    pub fn index_message_semantic_strict(
+        &mut self,
+        mailbox: &str,
+        msg: &Message,
+        provider: &dyn EmbeddingProvider,
+    ) -> Result<(), String> {
+        let segments = Self::prepare_segments(msg);
+        let mut segment_embeddings = Vec::new();
+        for segment in segments {
+            let trimmed = segment.content.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let vec = provider.try_embed_passage(trimmed)?;
+            segment_embeddings.push((segment.kind, vec));
+        }
+
+        self.index_message(mailbox, msg);
+        if let Some(doc) = self.documents.get_mut(&msg.envelope.uid) {
+            doc.segment_embeddings = segment_embeddings;
+        }
+        Ok(())
     }
 
     /// Executa busca puramente vetorial com Max-Pooling sobre os segmentos semânticos.

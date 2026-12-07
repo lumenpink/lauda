@@ -208,6 +208,10 @@ impl EmbeddingProvider for CandleEmbeddingProvider {
         self.infer(text).unwrap_or_else(|_| vec![0.0f32; self.dim])
     }
 
+    fn try_embed(&self, text: &str) -> Result<Vec<f32>, String> {
+        self.infer(text)
+    }
+
     fn embedding_dim(&self) -> usize {
         self.dim
     }
