@@ -27,7 +27,7 @@ pub use calendar::{
     RsvpStatus, Weekday, format_event_datetime_chip, format_intent_date_chip,
     format_intent_datetime_chip, format_intent_time_chip, generate_itip_payload,
 };
-pub use compose::{AttachmentUpload, ComposeForm, ComposeResponse};
+pub use compose::{AttachmentUpload, ComposeForm, ComposeResponse, Draft};
 pub use contact::{ContactEntry, ContactInfo, ContactSyncRequest, ContactSyncResponse};
 pub use mailbox::MailboxInfo;
 pub use message::{

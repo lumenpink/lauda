@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use lauda_types::{
-    ComposeForm, ComposeResponse, MailboxInfo, MailboxSyncStatus, Message, MessageEnvelope,
+    ComposeForm, ComposeResponse, Draft, MailboxInfo, MailboxSyncStatus, Message, MessageEnvelope,
     SearchResult, ThreadDetail, ThreadMessageItem, ThreadSummary,
     message::{
         CryptoMeta, SignatureStatus, clean_ishcondidim_preamble_html,
@@ -27,6 +27,7 @@ pub struct MaildirBackend {
     smtp_port: u16,
     indexing_active: Arc<AtomicBool>,
     watcher_active: Arc<AtomicBool>,
+    sent_drafts: RwLock<HashSet<String>>,
 }
 
 /// Informações em cache de um arquivo de mensagem individual no Maildir.
@@ -281,6 +282,7 @@ impl MaildirBackend {
             smtp_port,
             indexing_active: Arc::new(AtomicBool::new(false)),
             watcher_active: Arc::new(AtomicBool::new(false)),
+            sent_drafts: RwLock::new(HashSet::new()),
         }
     }
 
@@ -301,6 +303,7 @@ impl MaildirBackend {
             smtp_port,
             indexing_active: Arc::new(AtomicBool::new(false)),
             watcher_active: Arc::new(AtomicBool::new(false)),
+            sent_drafts: RwLock::new(HashSet::new()),
         }
     }
 
@@ -2015,5 +2018,246 @@ impl MailBackend for MaildirBackend {
         let _ = std::fs::write(&active_link, script);
 
         Ok(())
+    }
+
+    async fn create_draft(
+        &self,
+        _username: &str,
+        form: &ComposeForm,
+    ) -> Result<Draft, BackendError> {
+        let draft_id = uuid::Uuid::new_v4().to_string();
+        let now = chrono::Utc::now().to_rfc3339();
+        let draft = Draft {
+            draft_id,
+            thread_id: form.thread_id.clone(),
+            in_reply_to_message_id: form.in_reply_to_message_id.clone(),
+            from: form.from.clone(),
+            to: form.to.clone(),
+            cc: form.cc.clone(),
+            bcc: form.bcc.clone(),
+            subject: form.subject.clone(),
+            body: form.body.clone(),
+            attachments: form.attachments.clone(),
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        self.write_draft_file(&draft)?;
+        Ok(draft)
+    }
+
+    async fn list_drafts(&self, _username: &str) -> Result<Vec<Draft>, BackendError> {
+        let drafts_dir = self.base_dir.join(".Drafts");
+        let mut drafts = Vec::new();
+        for sub in ["cur", "new"] {
+            let sub_dir = drafts_dir.join(sub);
+            let Ok(entries) = std::fs::read_dir(sub_dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_string();
+                if fname.starts_with('.') {
+                    continue;
+                }
+                if let Some(d) = Self::parse_draft_file(&entry.path()) {
+                    drafts.push(d);
+                }
+            }
+        }
+        drafts.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        Ok(drafts)
+    }
+
+    async fn get_draft(&self, _username: &str, draft_id: &str) -> Result<Draft, BackendError> {
+        let (_, draft) = self.find_draft_file(draft_id).ok_or_else(|| {
+            BackendError::NotFound(format!("Rascunho '{}' não encontrado", draft_id))
+        })?;
+        Ok(draft)
+    }
+
+    async fn update_draft(
+        &self,
+        _username: &str,
+        draft_id: &str,
+        form: &ComposeForm,
+    ) -> Result<Draft, BackendError> {
+        let (old_path, existing) = self.find_draft_file(draft_id).ok_or_else(|| {
+            BackendError::NotFound(format!("Rascunho '{}' não encontrado", draft_id))
+        })?;
+
+        let now = chrono::Utc::now().to_rfc3339();
+        let updated = Draft {
+            draft_id: draft_id.to_string(),
+            thread_id: form.thread_id.clone(),
+            in_reply_to_message_id: form.in_reply_to_message_id.clone(),
+            from: form.from.clone(),
+            to: form.to.clone(),
+            cc: form.cc.clone(),
+            bcc: form.bcc.clone(),
+            subject: form.subject.clone(),
+            body: form.body.clone(),
+            attachments: form.attachments.clone(),
+            created_at: existing.created_at,
+            updated_at: now,
+        };
+
+        // Substituição atômica em Maildir: grava o novo arquivo e remove o antigo
+        self.write_draft_file(&updated)?;
+        let _ = std::fs::remove_file(old_path);
+        Self::invalidate_cache_static(&self.base_dir.join(".Drafts"));
+        Ok(updated)
+    }
+
+    async fn delete_draft(&self, _username: &str, draft_id: &str) -> Result<(), BackendError> {
+        let (old_path, _) = self.find_draft_file(draft_id).ok_or_else(|| {
+            BackendError::NotFound(format!("Rascunho '{}' não encontrado", draft_id))
+        })?;
+        std::fs::remove_file(old_path).map_err(|e| BackendError::Internal(e.to_string()))?;
+        Self::invalidate_cache_static(&self.base_dir.join(".Drafts"));
+        Ok(())
+    }
+
+    async fn send_draft(
+        &self,
+        username: &str,
+        draft_id: &str,
+    ) -> Result<ComposeResponse, BackendError> {
+        if self.sent_drafts.read().unwrap().contains(draft_id) {
+            return Err(BackendError::Conflict(format!(
+                "Rascunho '{}' já foi enviado",
+                draft_id
+            )));
+        }
+
+        let (draft_path, draft) = self.find_draft_file(draft_id).ok_or_else(|| {
+            BackendError::NotFound(format!("Rascunho '{}' não encontrado", draft_id))
+        })?;
+
+        if draft.to.trim().is_empty() {
+            return Err(BackendError::Unprocessable(
+                "Rascunho sem destinatário não pode ser enviado".to_string(),
+            ));
+        }
+
+        let form = ComposeForm {
+            from: draft.from,
+            to: draft.to,
+            cc: draft.cc,
+            bcc: draft.bcc,
+            subject: draft.subject,
+            body: draft.body,
+            attachments: draft.attachments,
+            thread_id: draft.thread_id,
+            in_reply_to_message_id: draft.in_reply_to_message_id,
+        };
+
+        let sent = self.send_message(username, &form).await?;
+        let _ = std::fs::remove_file(draft_path);
+        Self::invalidate_cache_static(&self.base_dir.join(".Drafts"));
+        self.sent_drafts
+            .write()
+            .unwrap()
+            .insert(draft_id.to_string());
+        Ok(sent)
+    }
+}
+
+impl MaildirBackend {
+    fn write_draft_file(&self, draft: &Draft) -> Result<(), BackendError> {
+        let cur_dir = self.base_dir.join(".Drafts").join("cur");
+        std::fs::create_dir_all(&cur_dir).map_err(|e| BackendError::Internal(e.to_string()))?;
+
+        let mut headers = format!(
+            "X-Lauda-Draft-Id: {}\nX-Lauda-Draft-Created-At: {}\nX-Lauda-Draft-Updated-At: {}\n",
+            draft.draft_id, draft.created_at, draft.updated_at
+        );
+        if let Some(ref tid) = draft.thread_id {
+            headers.push_str(&format!("X-Lauda-Thread-Id: {}\n", tid));
+        }
+        if let Some(ref irt) = draft.in_reply_to_message_id {
+            headers.push_str(&format!("In-Reply-To: {}\n", irt));
+        }
+        headers.push_str(&format!("From: {}\nTo: {}\n", draft.from, draft.to));
+        if let Some(ref cc) = draft.cc {
+            headers.push_str(&format!("Cc: {}\n", cc));
+        }
+        if let Some(ref bcc) = draft.bcc {
+            headers.push_str(&format!("Bcc: {}\n", bcc));
+        }
+        headers.push_str(&format!(
+            "Subject: {}\nDate: {}\nContent-Type: text/plain; charset=utf-8\n\n{}\n",
+            draft.subject,
+            chrono::Utc::now().to_rfc2822(),
+            draft.body
+        ));
+
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let filename = format!("{}.{}.lauda:2,DS", ts, uuid::Uuid::new_v4());
+        std::fs::write(cur_dir.join(filename), headers)
+            .map_err(|e| BackendError::Internal(e.to_string()))?;
+        Self::invalidate_cache_static(&self.base_dir.join(".Drafts"));
+        Ok(())
+    }
+
+    fn parse_draft_file(path: &Path) -> Option<Draft> {
+        let raw = std::fs::read_to_string(path).ok()?;
+        let (head, body) = raw
+            .split_once("\n\n")
+            .or_else(|| raw.split_once("\r\n\r\n"))?;
+
+        let mut draft = Draft {
+            body: body.trim_end_matches('\n').to_string(),
+            ..Default::default()
+        };
+
+        for line in head.lines() {
+            if let Some((k, v)) = line.split_once(':') {
+                let val = v.trim().to_string();
+                match k.trim().to_ascii_lowercase().as_str() {
+                    "x-lauda-draft-id" => draft.draft_id = val,
+                    "x-lauda-draft-created-at" => draft.created_at = val,
+                    "x-lauda-draft-updated-at" => draft.updated_at = val,
+                    "x-lauda-thread-id" => draft.thread_id = (!val.is_empty()).then_some(val),
+                    "in-reply-to" => {
+                        draft.in_reply_to_message_id = (!val.is_empty()).then_some(val)
+                    }
+                    "from" => draft.from = val,
+                    "to" => draft.to = val,
+                    "cc" => draft.cc = (!val.is_empty()).then_some(val),
+                    "bcc" => draft.bcc = (!val.is_empty()).then_some(val),
+                    "subject" => draft.subject = val,
+                    _ => {}
+                }
+            }
+        }
+
+        if draft.draft_id.is_empty() {
+            return None;
+        }
+        Some(draft)
+    }
+
+    fn find_draft_file(&self, draft_id: &str) -> Option<(PathBuf, Draft)> {
+        let drafts_dir = self.base_dir.join(".Drafts");
+        for sub in ["cur", "new"] {
+            let Ok(entries) = std::fs::read_dir(drafts_dir.join(sub)) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_string();
+                if fname.starts_with('.') {
+                    continue;
+                }
+                let path = entry.path();
+                if let Some(d) = Self::parse_draft_file(&path)
+                    && d.draft_id == draft_id
+                {
+                    return Some((path, d));
+                }
+            }
+        }
+        None
     }
 }

@@ -11,7 +11,7 @@ use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use lauda_types::{
     ComposeForm, ComposeResponse, ContactInfo, CreateServiceTokenRequest,
-    CreatedServiceTokenResponse, LoginRequest, MailboxInfo, Message, MessageEnvelope,
+    CreatedServiceTokenResponse, Draft, LoginRequest, MailboxInfo, Message, MessageEnvelope,
     ServiceTokenInfo, ServiceTokenScope, ThreadDetail, ThreadSummary, TokenResponse,
 };
 use serde::Deserialize;
@@ -539,6 +539,103 @@ async fn compose_handler(
     Ok((StatusCode::CREATED, Json(resp)))
 }
 
+fn map_backend_error(err: BackendError) -> (StatusCode, String) {
+    match err {
+        BackendError::AuthFailed => (StatusCode::UNAUTHORIZED, err.to_string()),
+        BackendError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
+        BackendError::Conflict(msg) => (StatusCode::CONFLICT, msg),
+        BackendError::Unprocessable(msg) => (StatusCode::UNPROCESSABLE_ENTITY, msg),
+        BackendError::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
+    }
+}
+
+async fn create_draft_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(form): Json<ComposeForm>,
+) -> Result<(StatusCode, Json<Draft>), (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Organize)?;
+    let draft = state
+        .backend
+        .create_draft(&auth.username, &form)
+        .await
+        .map_err(map_backend_error)?;
+    Ok((StatusCode::CREATED, Json(draft)))
+}
+
+async fn list_drafts_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<Json<Vec<Draft>>, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Read)?;
+    let drafts = state
+        .backend
+        .list_drafts(&auth.username)
+        .await
+        .map_err(map_backend_error)?;
+    Ok(Json(drafts))
+}
+
+async fn get_draft_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(draft_id): Path<String>,
+) -> Result<Json<Draft>, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Read)?;
+    let draft = state
+        .backend
+        .get_draft(&auth.username, &draft_id)
+        .await
+        .map_err(map_backend_error)?;
+    Ok(Json(draft))
+}
+
+async fn update_draft_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(draft_id): Path<String>,
+    Json(form): Json<ComposeForm>,
+) -> Result<Json<Draft>, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Organize)?;
+    let draft = state
+        .backend
+        .update_draft(&auth.username, &draft_id, &form)
+        .await
+        .map_err(map_backend_error)?;
+    Ok(Json(draft))
+}
+
+async fn delete_draft_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(draft_id): Path<String>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Organize)?;
+    state
+        .backend
+        .delete_draft(&auth.username, &draft_id)
+        .await
+        .map_err(map_backend_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn send_draft_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(draft_id): Path<String>,
+) -> Result<(StatusCode, Json<ComposeResponse>), (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Send)?;
+    let resp = state
+        .backend
+        .send_draft(&auth.username, &draft_id)
+        .await
+        .map_err(map_backend_error)?;
+    let _ = state
+        .events_tx
+        .send("{\"event\":\"sent\",\"box\":\"Sent\"}".to_string());
+    Ok((StatusCode::CREATED, Json(resp)))
+}
+
 async fn list_threads_handler(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -923,6 +1020,17 @@ fn build_router(state: AppState) -> Router {
         )
         .route("/rules", get(get_rules_handler).put(put_rules_handler))
         .route("/compose", post(compose_handler))
+        .route(
+            "/drafts",
+            get(list_drafts_handler).post(create_draft_handler),
+        )
+        .route(
+            "/drafts/{draft_id}",
+            get(get_draft_handler)
+                .put(update_draft_handler)
+                .delete(delete_draft_handler),
+        )
+        .route("/drafts/{draft_id}/send", post(send_draft_handler))
         .layer(tower_http::cors::CorsLayer::permissive());
 
     let carddav = crate::adapters::carddav::carddav_routes();

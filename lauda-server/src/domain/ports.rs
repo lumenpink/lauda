@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use lauda_types::{
-    ComposeForm, ComposeResponse, MailboxInfo, Message, MessageEnvelope, SearchResult,
+    ComposeForm, ComposeResponse, Draft, MailboxInfo, Message, MessageEnvelope, SearchResult,
     ThreadDetail, ThreadSummary,
 };
 use thiserror::Error;
@@ -11,6 +11,10 @@ pub enum BackendError {
     AuthFailed,
     #[error("Recurso não encontrado: {0}")]
     NotFound(String),
+    #[error("Conflito: {0}")]
+    Conflict(String),
+    #[error("Dados inválidos: {0}")]
+    Unprocessable(String),
     #[error("Erro interno no backend de correio: {0}")]
     Internal(String),
 }
@@ -57,6 +61,57 @@ pub trait MailBackend: Send + Sync {
         Err(BackendError::NotFound(format!(
             "Thread '{}' não encontrada",
             thread_id
+        )))
+    }
+    async fn create_draft(
+        &self,
+        username: &str,
+        form: &ComposeForm,
+    ) -> Result<Draft, BackendError> {
+        let _ = (username, form);
+        Err(BackendError::Internal(
+            "Rascunhos não suportados neste backend".to_string(),
+        ))
+    }
+    async fn list_drafts(&self, username: &str) -> Result<Vec<Draft>, BackendError> {
+        let _ = username;
+        Ok(Vec::new())
+    }
+    async fn get_draft(&self, username: &str, draft_id: &str) -> Result<Draft, BackendError> {
+        let _ = username;
+        Err(BackendError::NotFound(format!(
+            "Rascunho '{}' não encontrado",
+            draft_id
+        )))
+    }
+    async fn update_draft(
+        &self,
+        username: &str,
+        draft_id: &str,
+        form: &ComposeForm,
+    ) -> Result<Draft, BackendError> {
+        let _ = (username, form);
+        Err(BackendError::NotFound(format!(
+            "Rascunho '{}' não encontrado",
+            draft_id
+        )))
+    }
+    async fn delete_draft(&self, username: &str, draft_id: &str) -> Result<(), BackendError> {
+        let _ = username;
+        Err(BackendError::NotFound(format!(
+            "Rascunho '{}' não encontrado",
+            draft_id
+        )))
+    }
+    async fn send_draft(
+        &self,
+        username: &str,
+        draft_id: &str,
+    ) -> Result<ComposeResponse, BackendError> {
+        let _ = username;
+        Err(BackendError::NotFound(format!(
+            "Rascunho '{}' não encontrado",
+            draft_id
         )))
     }
     async fn mark_message_read(
