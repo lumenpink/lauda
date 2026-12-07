@@ -458,6 +458,45 @@ pub struct MessageIndex {
     total_len: usize,
 }
 
+/// Remove URLs (`http://`, `https://`) e caracteres invisíveis do texto de passagem
+/// antes da geração de embeddings, preservando o conteúdo textual útil.
+pub fn sanitize_passage_for_embedding(text: &str) -> String {
+    let stripped: String = text
+        .chars()
+        .filter(|&c| {
+            !matches!(
+                c,
+                '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}' | '\u{00AD}'
+            )
+        })
+        .collect();
+
+    let mut out = String::with_capacity(stripped.len());
+    for raw_token in stripped.split_whitespace() {
+        let trimmed_open = raw_token.trim_start_matches(['<', '(', '[', '"', '\'']);
+        let lower = trimmed_open.to_ascii_lowercase();
+        if lower.starts_with("http://") || lower.starts_with("https://") {
+            let trailing: String = raw_token
+                .chars()
+                .rev()
+                .take_while(|c| matches!(c, '!' | '?' | '.' | ',' | ';' | ':'))
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
+            if !trailing.is_empty() && !out.is_empty() {
+                out.push_str(&trailing);
+            }
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(raw_token);
+    }
+    out
+}
+
 impl MessageIndex {
     pub fn new() -> Self {
         Self::default()
@@ -545,7 +584,7 @@ impl MessageIndex {
         self.documents.insert(uid, doc);
     }
 
-    fn prepare_segments(msg: &Message) -> Vec<urupema::domain::EmailSegment> {
+    fn prepare_embedding_passages(msg: &Message) -> Vec<(SegmentKind, String)> {
         let headers = HeaderMeta {
             from: Some(msg.envelope.sender.clone()),
             to: None,
@@ -566,6 +605,16 @@ impl MessageIndex {
 
         let config = SegmentationConfig::default();
         segment_email(Some(&headers), &full_body, &config)
+            .into_iter()
+            .filter_map(|segment| {
+                let clean = sanitize_passage_for_embedding(&segment.content);
+                if clean.is_empty() {
+                    None
+                } else {
+                    Some((segment.kind, clean))
+                }
+            })
+            .collect()
     }
 
     /// Indexa uma nova mensagem com dissecação semântica Urupema e geração de embeddings por segmento.
@@ -576,17 +625,12 @@ impl MessageIndex {
         provider: &dyn EmbeddingProvider,
     ) {
         self.index_message(mailbox, msg);
-        let segments = Self::prepare_segments(msg);
+        let passages = Self::prepare_embedding_passages(msg);
 
-        let mut segment_embeddings = Vec::new();
-        for segment in segments {
-            let trimmed = segment.content.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let vec = provider.embed_passage(trimmed);
-            segment_embeddings.push((segment.kind, vec));
-        }
+        let segment_embeddings = passages
+            .into_iter()
+            .map(|(kind, clean)| (kind, provider.embed_passage(&clean)))
+            .collect();
 
         if let Some(doc) = self.documents.get_mut(&msg.envelope.uid) {
             doc.segment_embeddings = segment_embeddings;
@@ -601,15 +645,11 @@ impl MessageIndex {
         msg: &Message,
         provider: &dyn EmbeddingProvider,
     ) -> Result<(), String> {
-        let segments = Self::prepare_segments(msg);
-        let mut segment_embeddings = Vec::new();
-        for segment in segments {
-            let trimmed = segment.content.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let vec = provider.try_embed_passage(trimmed)?;
-            segment_embeddings.push((segment.kind, vec));
+        let passages = Self::prepare_embedding_passages(msg);
+        let mut segment_embeddings = Vec::with_capacity(passages.len());
+        for (kind, clean) in passages {
+            let vec = provider.try_embed_passage(&clean)?;
+            segment_embeddings.push((kind, vec));
         }
 
         self.index_message(mailbox, msg);
