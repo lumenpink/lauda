@@ -44,10 +44,20 @@ impl FromRequestParts<AppState> for CardDavUser {
                 && state.backend.authenticate(user, pass).await.is_ok()
             {
                 return Ok(CardDavUser(user.to_string()));
-            } else if let Some(token) = header.strip_prefix("Bearer ")
-                && let Ok(user) = crate::auth::verify_token(token, &state.jwt_secret)
-            {
-                return Ok(CardDavUser(user));
+            } else if let Some(token) = header.strip_prefix("Bearer ") {
+                if token.starts_with(crate::adapters::sqlite_tokens::SERVICE_TOKEN_PREFIX) {
+                    if state.service_token_store.verify_token(token).is_some() {
+                        return Err((
+                            StatusCode::FORBIDDEN,
+                            "Tokens de serviço de e-mail não têm acesso ao CardDAV",
+                        )
+                            .into_response());
+                    }
+                    return Err(unauthorized());
+                }
+                if let Ok(user) = crate::auth::verify_token(token, &state.jwt_secret) {
+                    return Ok(CardDavUser(user));
+                }
             }
         }
 

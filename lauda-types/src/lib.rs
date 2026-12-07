@@ -17,7 +17,10 @@ pub use android_calendar_sync::{
 pub use android_sync::{
     AndroidContactBatch, AndroidMimeType, AndroidRawContactOp, LAUDA_ACCOUNT_TYPE,
 };
-pub use auth::{LoginRequest, TokenResponse};
+pub use auth::{
+    CreateServiceTokenRequest, CreatedServiceTokenResponse, LoginRequest, ServiceTokenInfo,
+    ServiceTokenScope, TokenResponse,
+};
 pub use calendar::{
     CalendarError, CalendarEvent, CalendarIntentParser, CalendarReferenceTime, EventAttendee,
     EventStatus, EventTime, ItipMethod, ParsedCalendarIntent, RecurrenceFreq, RecurrenceRule,

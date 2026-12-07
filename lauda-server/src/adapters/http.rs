@@ -1,20 +1,23 @@
 use std::sync::Arc;
 
 use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
-use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::extract::{FromRequestParts, Path, Query, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use lauda_types::{
-    ComposeForm, ContactInfo, LoginRequest, MailboxInfo, Message, MessageEnvelope, TokenResponse,
+    ComposeForm, ContactInfo, CreateServiceTokenRequest, CreatedServiceTokenResponse, LoginRequest,
+    MailboxInfo, Message, MessageEnvelope, ServiceTokenInfo, ServiceTokenScope, TokenResponse,
 };
 use serde::Deserialize;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
+use crate::adapters::sqlite_tokens::{SERVICE_TOKEN_PREFIX, SqliteServiceTokenStore};
 use crate::auth::{create_token, verify_token};
 use crate::domain::{BackendError, MailBackend};
 
@@ -27,10 +30,101 @@ pub struct AppState {
     pub events_tx: tokio::sync::broadcast::Sender<String>,
     pub contacts_store: Option<Arc<crate::adapters::sqlite_contacts::SqliteContactsStore>>,
     pub calendar_store: Option<Arc<crate::adapters::sqlite_calendar::SqliteCalendarStore>>,
+    pub service_token_store: Arc<SqliteServiceTokenStore>,
     pub push_registry: PushRegistry,
 }
 
-pub struct AuthUser(pub String);
+#[derive(Debug, Clone)]
+pub enum AuthKind {
+    UserJwt,
+    ServiceToken {
+        token_id: String,
+        scope: ServiceTokenScope,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct AuthUser {
+    pub username: String,
+    pub kind: AuthKind,
+}
+
+impl AuthUser {
+    pub fn require_scope(&self, required: ServiceTokenScope) -> Result<(), (StatusCode, String)> {
+        match &self.kind {
+            AuthKind::UserJwt => Ok(()),
+            AuthKind::ServiceToken { scope, .. } => {
+                if scope.allows(required) {
+                    Ok(())
+                } else {
+                    Err((
+                        StatusCode::FORBIDDEN,
+                        format!("Escopo insuficiente: requer '{}'", required),
+                    ))
+                }
+            }
+        }
+    }
+
+    pub fn require_user_jwt(&self) -> Result<(), (StatusCode, String)> {
+        match &self.kind {
+            AuthKind::UserJwt => Ok(()),
+            AuthKind::ServiceToken { .. } => Err((
+                StatusCode::FORBIDDEN,
+                "Rota restrita à conta principal (JWT)".to_string(),
+            )),
+        }
+    }
+}
+
+fn extract_bearer_or_query_token<'a>(
+    headers: &'a HeaderMap,
+    query: Option<&'a str>,
+) -> Result<&'a str, (StatusCode, &'static str)> {
+    if let Some(auth_header) = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+    {
+        auth_header
+            .strip_prefix("Bearer ")
+            .ok_or((StatusCode::UNAUTHORIZED, "Formato do token inválido"))
+    } else if let Some(q) = query {
+        q.split('&')
+            .find_map(|pair| pair.strip_prefix("token="))
+            .ok_or((
+                StatusCode::UNAUTHORIZED,
+                "Header de autorização ou token ausente",
+            ))
+    } else {
+        Err((StatusCode::UNAUTHORIZED, "Header de autorização ausente"))
+    }
+}
+
+fn authenticate_token(
+    token: &str,
+    state: &AppState,
+) -> Result<AuthUser, (StatusCode, &'static str)> {
+    if token.starts_with(SERVICE_TOKEN_PREFIX) {
+        let verified = state
+            .service_token_store
+            .verify_token(token)
+            .ok_or((StatusCode::UNAUTHORIZED, "Token inválido ou expirado"))?;
+        Ok(AuthUser {
+            username: verified.username,
+            kind: AuthKind::ServiceToken {
+                token_id: verified.id,
+                scope: verified.scope,
+            },
+        })
+    } else {
+        let username = verify_token(token, &state.jwt_secret)
+            .map_err(|_| (StatusCode::UNAUTHORIZED, "Token inválido ou expirado"))?;
+        Ok(AuthUser {
+            username,
+            kind: AuthKind::UserJwt,
+        })
+    }
+}
 
 impl FromRequestParts<AppState> for AuthUser {
     type Rejection = (StatusCode, &'static str);
@@ -39,30 +133,8 @@ impl FromRequestParts<AppState> for AuthUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let token = if let Some(auth_header) = parts
-            .headers
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-        {
-            auth_header
-                .strip_prefix("Bearer ")
-                .ok_or((StatusCode::UNAUTHORIZED, "Formato do token inválido"))?
-        } else if let Some(query) = parts.uri.query() {
-            query
-                .split('&')
-                .find_map(|pair| pair.strip_prefix("token="))
-                .ok_or((
-                    StatusCode::UNAUTHORIZED,
-                    "Header de autorização ou token ausente",
-                ))?
-        } else {
-            return Err((StatusCode::UNAUTHORIZED, "Header de autorização ausente"));
-        };
-
-        let username = verify_token(token, &state.jwt_secret)
-            .map_err(|_| (StatusCode::UNAUTHORIZED, "Token inválido ou expirado"))?;
-
-        Ok(AuthUser(username))
+        let token = extract_bearer_or_query_token(&parts.headers, parts.uri.query())?;
+        authenticate_token(token, state)
     }
 }
 
@@ -86,11 +158,14 @@ pub struct MailboxSearchQuery {
 
 async fn search_messages_handler(
     State(state): State<AppState>,
-    AuthUser(username): AuthUser,
+    auth: AuthUser,
     Query(query): Query<SearchQuery>,
 ) -> Result<Response, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Read)?;
     let mailbox = query.r#box.as_deref().unwrap_or("INBOX");
-    let search_fut = state.backend.search_messages(&username, mailbox, &query.q);
+    let search_fut = state
+        .backend
+        .search_messages(&auth.username, mailbox, &query.q);
 
     let result = tokio::time::timeout(std::time::Duration::from_secs(10), search_fut)
         .await
@@ -121,11 +196,14 @@ async fn search_messages_handler(
 
 async fn search_mailbox_handler(
     State(state): State<AppState>,
-    AuthUser(username): AuthUser,
+    auth: AuthUser,
     Path(mailbox): Path<String>,
     Query(query): Query<MailboxSearchQuery>,
 ) -> Result<Response, (StatusCode, String)> {
-    let search_fut = state.backend.search_messages(&username, &mailbox, &query.q);
+    auth.require_scope(ServiceTokenScope::Read)?;
+    let search_fut = state
+        .backend
+        .search_messages(&auth.username, &mailbox, &query.q);
 
     let result = tokio::time::timeout(std::time::Duration::from_secs(10), search_fut)
         .await
@@ -161,14 +239,15 @@ pub struct IndexSliceQuery {
 
 async fn get_index_slice_handler(
     State(state): State<AppState>,
-    AuthUser(username): AuthUser,
+    auth: AuthUser,
     Path(mailbox): Path<String>,
     Query(query): Query<IndexSliceQuery>,
 ) -> Result<Json<Vec<lauda_index::IndexedDoc>>, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Read)?;
     let days = query.days.unwrap_or(90);
     let slice = state
         .backend
-        .get_index_slice(&username, &mailbox, days)
+        .get_index_slice(&auth.username, &mailbox, days)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(slice))
@@ -210,13 +289,64 @@ async fn login_handler(
     }))
 }
 
+async fn create_service_token_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(payload): Json<CreateServiceTokenRequest>,
+) -> Result<(StatusCode, Json<CreatedServiceTokenResponse>), (StatusCode, String)> {
+    auth.require_user_jwt()?;
+    let created = state
+        .service_token_store
+        .create_token(
+            &auth.username,
+            &payload.name,
+            payload.scope,
+            payload.expires_in_days,
+        )
+        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+async fn list_service_tokens_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> Result<Json<Vec<ServiceTokenInfo>>, (StatusCode, String)> {
+    auth.require_user_jwt()?;
+    let tokens = state
+        .service_token_store
+        .list_tokens(&auth.username)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(tokens))
+}
+
+async fn revoke_service_token_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    auth.require_user_jwt()?;
+    let revoked = state
+        .service_token_store
+        .revoke_token(&auth.username, &id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if revoked {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err((
+            StatusCode::NOT_FOUND,
+            "Token de serviço não encontrado".to_string(),
+        ))
+    }
+}
+
 async fn list_mailboxes_handler(
     State(state): State<AppState>,
-    AuthUser(username): AuthUser,
+    auth: AuthUser,
 ) -> Result<Json<Vec<MailboxInfo>>, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Read)?;
     let boxes = state
         .backend
-        .list_mailboxes(&username)
+        .list_mailboxes(&auth.username)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(boxes))
@@ -224,13 +354,14 @@ async fn list_mailboxes_handler(
 
 async fn list_messages_handler(
     State(state): State<AppState>,
-    AuthUser(username): AuthUser,
+    auth: AuthUser,
     Query(query): Query<MessagesQuery>,
 ) -> Result<Json<Vec<MessageEnvelope>>, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Read)?;
     let mailbox = query.r#box.as_deref().unwrap_or("INBOX");
     let msgs = state
         .backend
-        .list_messages(&username, mailbox, query.limit, query.offset)
+        .list_messages(&auth.username, mailbox, query.limit, query.offset)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(msgs))
@@ -238,14 +369,15 @@ async fn list_messages_handler(
 
 async fn get_message_handler(
     State(state): State<AppState>,
-    AuthUser(username): AuthUser,
+    auth: AuthUser,
     Path(uid): Path<u32>,
     Query(query): Query<MessagesQuery>,
 ) -> Result<Json<Message>, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Read)?;
     let mailbox = query.r#box.as_deref().unwrap_or("INBOX");
     let msg = state
         .backend
-        .get_message(&username, mailbox, uid)
+        .get_message(&auth.username, mailbox, uid)
         .await
         .map_err(|e| match e {
             BackendError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
@@ -256,15 +388,16 @@ async fn get_message_handler(
 
 async fn mark_read_handler(
     State(state): State<AppState>,
-    AuthUser(username): AuthUser,
+    auth: AuthUser,
     Path(uid): Path<u32>,
     Query(query): Query<MarkReadQuery>,
 ) -> Result<StatusCode, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Organize)?;
     let mailbox = query.r#box.as_deref().unwrap_or("INBOX");
     let read = query.read.unwrap_or(true);
     state
         .backend
-        .mark_message_read(&username, mailbox, uid, read)
+        .mark_message_read(&auth.username, mailbox, uid, read)
         .await
         .map_err(|e| match e {
             BackendError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
@@ -279,14 +412,15 @@ async fn mark_read_handler(
 
 async fn delete_message_handler(
     State(state): State<AppState>,
-    AuthUser(username): AuthUser,
+    auth: AuthUser,
     Path(uid): Path<u32>,
     Query(query): Query<MessagesQuery>,
 ) -> Result<StatusCode, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Organize)?;
     let mailbox = query.r#box.as_deref().unwrap_or("INBOX");
     state
         .backend
-        .delete_message(&username, mailbox, uid)
+        .delete_message(&auth.username, mailbox, uid)
         .await
         .map_err(|e| match e {
             BackendError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
@@ -313,15 +447,16 @@ pub struct MoveMessageQuery {
 
 async fn mark_flag_handler(
     State(state): State<AppState>,
-    AuthUser(username): AuthUser,
+    auth: AuthUser,
     Path(uid): Path<u32>,
     Query(query): Query<MarkFlagQuery>,
 ) -> Result<StatusCode, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Organize)?;
     let mailbox = query.r#box.as_deref().unwrap_or("INBOX");
     let flagged = query.flagged.unwrap_or(true);
     state
         .backend
-        .mark_message_flagged(&username, mailbox, uid, flagged)
+        .mark_message_flagged(&auth.username, mailbox, uid, flagged)
         .await
         .map_err(|e| match e {
             BackendError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
@@ -336,14 +471,15 @@ async fn mark_flag_handler(
 
 async fn move_message_handler(
     State(state): State<AppState>,
-    AuthUser(username): AuthUser,
+    auth: AuthUser,
     Path(uid): Path<u32>,
     Query(query): Query<MoveMessageQuery>,
 ) -> Result<StatusCode, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Organize)?;
     let src = query.src.as_deref().unwrap_or("INBOX");
     state
         .backend
-        .move_message(&username, src, &query.dest, uid)
+        .move_message(&auth.username, src, &query.dest, uid)
         .await
         .map_err(|e| match e {
             BackendError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
@@ -358,14 +494,15 @@ async fn move_message_handler(
 
 async fn get_attachment_handler(
     State(state): State<AppState>,
-    AuthUser(username): AuthUser,
+    auth: AuthUser,
     Path((uid, att_id)): Path<(u32, usize)>,
     Query(query): Query<MessagesQuery>,
 ) -> Result<axum::response::Response, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Read)?;
     let mailbox = query.r#box.as_deref().unwrap_or("INBOX");
     let (filename, content_type, bytes) = state
         .backend
-        .get_attachment(&username, mailbox, uid, att_id)
+        .get_attachment(&auth.username, mailbox, uid, att_id)
         .await
         .map_err(|e| match e {
             BackendError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
@@ -386,12 +523,13 @@ async fn get_attachment_handler(
 
 async fn compose_handler(
     State(state): State<AppState>,
-    AuthUser(username): AuthUser,
+    auth: AuthUser,
     Json(form): Json<ComposeForm>,
 ) -> Result<StatusCode, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Send)?;
     state
         .backend
-        .send_message(&username, &form)
+        .send_message(&auth.username, &form)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let _ = state
@@ -425,15 +563,11 @@ async fn ws_handler(
         ));
     };
 
-    let username = verify_token(token, &state.jwt_secret).map_err(|_| {
-        (
-            StatusCode::UNAUTHORIZED,
-            "Token inválido ou expirado".to_string(),
-        )
-    })?;
+    let auth = authenticate_token(token, &state).map_err(|(code, msg)| (code, msg.to_string()))?;
+    auth.require_scope(ServiceTokenScope::Read)?;
 
     let rx = state.events_tx.subscribe();
-    Ok(ws.on_upgrade(move |socket| handle_ws_socket(socket, username, rx)))
+    Ok(ws.on_upgrade(move |socket| handle_ws_socket(socket, auth.username, rx)))
 }
 
 async fn handle_ws_socket(
@@ -483,23 +617,28 @@ async fn handle_ws_socket(
 
 async fn events_handler(
     State(state): State<AppState>,
-    AuthUser(_username): AuthUser,
-) -> Sse<impl tokio_stream::Stream<Item = Result<Event, std::convert::Infallible>>> {
+    auth: AuthUser,
+) -> Result<
+    Sse<impl tokio_stream::Stream<Item = Result<Event, std::convert::Infallible>>>,
+    (StatusCode, String),
+> {
+    auth.require_scope(ServiceTokenScope::Read)?;
     let rx = state.events_tx.subscribe();
     let stream = BroadcastStream::new(rx)
         .filter_map(|res| res.ok())
         .map(|msg| Ok(Event::default().data(msg)));
 
-    Sse::new(stream).keep_alive(KeepAlive::default())
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
 async fn list_contacts_handler(
     State(state): State<AppState>,
-    AuthUser(username): AuthUser,
+    auth: AuthUser,
 ) -> Result<Json<Vec<ContactInfo>>, (StatusCode, String)> {
+    auth.require_user_jwt()?;
     let contacts = state
         .backend
-        .list_contacts(&username)
+        .list_contacts(&auth.username)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(contacts))
@@ -507,26 +646,28 @@ async fn list_contacts_handler(
 
 async fn sync_contacts_handler(
     State(state): State<AppState>,
-    AuthUser(username): AuthUser,
+    auth: AuthUser,
     Json(payload): Json<lauda_types::contact::ContactSyncRequest>,
 ) -> Result<Json<lauda_types::contact::ContactSyncResponse>, (StatusCode, String)> {
+    auth.require_user_jwt()?;
     let store = state.contacts_store.as_ref().ok_or((
         StatusCode::NOT_IMPLEMENTED,
         "Contacts store não configurado".to_string(),
     ))?;
     let resp = store
-        .sync_contacts(&username, &payload)
+        .sync_contacts(&auth.username, &payload)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(resp))
 }
 
 async fn get_rules_handler(
     State(state): State<AppState>,
-    AuthUser(username): AuthUser,
+    auth: AuthUser,
 ) -> Result<Json<lauda_types::sieve::SieveScriptBundle>, (StatusCode, String)> {
+    auth.require_user_jwt()?;
     let script = state
         .backend
-        .get_sieve_script(&username)
+        .get_sieve_script(&auth.username)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let rules = lauda_types::sieve::parse_sieve_script(&script);
@@ -538,9 +679,10 @@ async fn get_rules_handler(
 
 async fn put_rules_handler(
     State(state): State<AppState>,
-    AuthUser(username): AuthUser,
+    auth: AuthUser,
     Json(payload): Json<lauda_types::sieve::SieveScriptBundle>,
 ) -> Result<StatusCode, (StatusCode, String)> {
+    auth.require_user_jwt()?;
     let script = if payload.raw_script.trim().is_empty() {
         lauda_types::sieve::generate_sieve_script(&payload.rules)
     } else {
@@ -549,11 +691,18 @@ async fn put_rules_handler(
 
     state
         .backend
-        .put_sieve_script(&username, &script)
+        .put_sieve_script(&auth.username, &script)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+fn default_service_token_store() -> Arc<SqliteServiceTokenStore> {
+    Arc::new(
+        SqliteServiceTokenStore::in_memory()
+            .expect("Falha ao inicializar SqliteServiceTokenStore em memória"),
+    )
 }
 
 pub fn app_router(backend: Arc<dyn MailBackend>, jwt_secret: impl Into<String>) -> Router {
@@ -566,6 +715,34 @@ pub fn app_router_with_events_tx(
     jwt_secret: impl Into<String>,
     events_tx: tokio::sync::broadcast::Sender<String>,
 ) -> Router {
+    app_router_with_events_and_tokens(
+        backend,
+        jwt_secret,
+        events_tx,
+        default_service_token_store(),
+    )
+}
+
+pub fn app_router_with_service_tokens(
+    backend: Arc<dyn MailBackend>,
+    jwt_secret: impl Into<String>,
+    service_token_store: SqliteServiceTokenStore,
+) -> Router {
+    let (events_tx, _) = tokio::sync::broadcast::channel(128);
+    app_router_with_events_and_tokens(
+        backend,
+        jwt_secret,
+        events_tx,
+        Arc::new(service_token_store),
+    )
+}
+
+pub fn app_router_with_events_and_tokens(
+    backend: Arc<dyn MailBackend>,
+    jwt_secret: impl Into<String>,
+    events_tx: tokio::sync::broadcast::Sender<String>,
+    service_token_store: Arc<SqliteServiceTokenStore>,
+) -> Router {
     let push_registry = Arc::new(tokio::sync::RwLock::new(std::collections::HashSet::new()));
     let state = AppState {
         backend,
@@ -573,6 +750,7 @@ pub fn app_router_with_events_tx(
         events_tx,
         contacts_store: None,
         calendar_store: None,
+        service_token_store,
         push_registry,
     };
 
@@ -592,6 +770,7 @@ pub fn app_router_with_contacts(
         events_tx,
         contacts_store: Some(Arc::new(contacts_store)),
         calendar_store: None,
+        service_token_store: default_service_token_store(),
         push_registry,
     };
 
@@ -612,10 +791,43 @@ pub fn app_router_with_calendar(
         events_tx,
         contacts_store: Some(Arc::new(contacts_store)),
         calendar_store: Some(Arc::new(calendar_store)),
+        service_token_store: default_service_token_store(),
         push_registry,
     };
 
     build_router(state)
+}
+
+async fn service_token_audit_middleware(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let method = req.method().as_str().to_string();
+    let route = req.uri().path().to_string();
+    let token_id = extract_bearer_or_query_token(req.headers(), req.uri().query())
+        .ok()
+        .filter(|t| t.starts_with(SERVICE_TOKEN_PREFIX))
+        .and_then(|t| state.service_token_store.verify_token(t))
+        .map(|v| v.id);
+
+    let response = next.run(req).await;
+
+    if let Some(tid) = token_id {
+        let status = response.status().as_u16();
+        state
+            .service_token_store
+            .record_audit(&tid, &route, &method, status);
+        tracing::info!(
+            token_id = %tid,
+            method = %method,
+            route = %route,
+            status = status,
+            "service_token_access"
+        );
+    }
+
+    response
 }
 
 fn build_router(state: AppState) -> Router {
@@ -631,6 +843,14 @@ fn build_router(state: AppState) -> Router {
 
     let base = Router::new()
         .route("/auth/login", post(login_handler))
+        .route(
+            "/auth/service-tokens",
+            get(list_service_tokens_handler).post(create_service_token_handler),
+        )
+        .route(
+            "/auth/service-tokens/{id}",
+            axum::routing::delete(revoke_service_token_handler),
+        )
         .route("/events", get(events_handler))
         .route("/ws", get(ws_handler))
         .route("/api/push/register", post(register_push_handler))
@@ -673,7 +893,14 @@ fn build_router(state: AppState) -> Router {
     let carddav = crate::adapters::carddav::carddav_routes();
     let caldav = crate::adapters::caldav::caldav_routes();
 
-    let mut router = base.merge(carddav).merge(caldav).with_state(state);
+    let mut router = base
+        .merge(carddav)
+        .merge(caldav)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            service_token_audit_middleware,
+        ))
+        .with_state(state);
 
     let web_dir = std::env::var("LAUDA_WEB_DIR").unwrap_or_else(|_| "/app/web".to_string());
     let web_path = std::path::Path::new(&web_dir);
