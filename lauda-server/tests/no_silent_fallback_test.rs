@@ -1,10 +1,11 @@
 use lauda_index::{MessageIndex, SimpleCpuEmbeddingProvider};
+use lauda_server::adapters::embedding_provider::resolve_embedding_provider_from_env;
 use lauda_server::adapters::sqlite_index::SqliteIndexStore;
 use lauda_types::{Message, MessageEnvelope};
 use tempfile::tempdir;
 
 #[test]
-fn search_hybrid_fails_explicitly_when_configured_model_is_missing() {
+fn search_hybrid_fails_explicitly_when_ollama_is_unreachable() {
     let temp = tempdir().expect("tempdir");
     let db_path = temp.path().join("strict_search.db");
     let store = SqliteIndexStore::open(&db_path).expect("abrir sqlite index");
@@ -34,17 +35,35 @@ fn search_hybrid_fails_explicitly_when_configured_model_is_missing() {
         store.save_document("INBOX", doc, 0).expect("salvar doc");
     }
 
-    // Configura modelo inexistente: search_hybrid NAO pode degradar silenciosamente para SimpleCpu
+    // Porta fechada no loopback garante falha imediata sem depender do Ollama real
     unsafe {
-        std::env::set_var("LAUDA_MODEL_PATH", "/tmp/lauda_modelo_inexistente_149");
+        std::env::set_var("LAUDA_OLLAMA_URL", "http://127.0.0.1:9");
+        std::env::remove_var("LAUDA_OLLAMA_DIM");
     }
     let res = store.search_hybrid("INBOX", "energia", 10);
     unsafe {
-        std::env::remove_var("LAUDA_MODEL_PATH");
+        std::env::remove_var("LAUDA_OLLAMA_URL");
     }
 
     assert!(
         res.is_err(),
-        "search_hybrid deve retornar Err quando modelo neural nao existe, em vez de usar fallback silencioso"
+        "search_hybrid deve retornar Err quando Ollama esta inacessivel, sem usar fallback silencioso"
+    );
+}
+
+#[test]
+fn legacy_candle_backend_env_is_rejected_explicitly() {
+    let res = resolve_embedding_provider_from_env(
+        Some("candle"),
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some("models/multilingual-e5-small"),
+    );
+    assert!(
+        res.is_err(),
+        "Backend candle removido deve retornar Err explícito"
     );
 }

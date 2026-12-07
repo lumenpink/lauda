@@ -1,4 +1,4 @@
-use lauda_index::{DynamicEmbeddingProvider, EmbeddingProvider, MessageIndex};
+use lauda_index::{EmbeddingProvider, MessageIndex};
 use lauda_types::{Message, MessageEnvelope};
 
 struct FailingProvider;
@@ -11,15 +11,6 @@ impl EmbeddingProvider for FailingProvider {
     fn try_embed(&self, _text: &str) -> Result<Vec<f32>, String> {
         Err("falha simulada no provedor neural".to_string())
     }
-}
-
-#[test]
-fn from_path_strict_fails_when_model_is_missing() {
-    let res = DynamicEmbeddingProvider::from_path_strict("/tmp/lauda_modelo_inexistente_149");
-    assert!(
-        res.is_err(),
-        "from_path_strict nunca deve retornar Ok(Fallback) quando modelo nao existe"
-    );
 }
 
 #[test]

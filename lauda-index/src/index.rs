@@ -107,66 +107,15 @@ impl std::fmt::Debug for DynamicEmbeddingProvider {
     }
 }
 
-static PROVIDER_CACHE: std::sync::LazyLock<
-    std::sync::RwLock<HashMap<std::path::PathBuf, DynamicEmbeddingProvider>>,
-> = std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
-
 impl DynamicEmbeddingProvider {
     /// Inicializa a variante neural com um provedor neural de inferência.
     pub fn new_neural(provider: std::sync::Arc<dyn EmbeddingProvider>) -> Self {
         Self::Neural(provider)
     }
 
-    /// Retorna quantos provedores neurais estão cacheados em memória no processo atual.
-    pub fn cached_provider_count() -> usize {
-        PROVIDER_CACHE.read().map(|guard| guard.len()).unwrap_or(0)
-    }
-
-    /// Carrega o provedor neural estritamente; nunca faz fallback silencioso para `SimpleCpu`.
-    pub fn from_path_strict<P: AsRef<Path>>(path: P) -> Result<Self, String> {
-        let p = path.as_ref();
-        let cache_key = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-
-        if let Ok(guard) = PROVIDER_CACHE.read()
-            && let Some(cached) = guard.get(&cache_key)
-        {
-            return Ok(cached.clone());
-        }
-
-        let (weights, tokenizer) = if p.is_dir() {
-            (p.join("model.safetensors"), p.join("tokenizer.json"))
-        } else {
-            let parent = p.parent().unwrap_or_else(|| Path::new("."));
-            (p.to_path_buf(), parent.join("tokenizer.json"))
-        };
-
-        if !(weights.exists() && tokenizer.exists()) {
-            return Err(format!(
-                "Arquivos do modelo neural ausentes em '{}'",
-                p.display()
-            ));
-        }
-
-        #[cfg(feature = "candle")]
-        {
-            let provider = crate::candle_provider::CandleEmbeddingProvider::load(p)?;
-            let instance = Self::Neural(std::sync::Arc::new(provider));
-            if let Ok(mut guard) = PROVIDER_CACHE.write() {
-                guard.insert(cache_key, instance.clone());
-            }
-            Ok(instance)
-        }
-        #[cfg(not(feature = "candle"))]
-        {
-            Err(
-                "Suporte ao motor neural desativado neste binário (feature candle ausente)"
-                    .to_string(),
-            )
-        }
-    }
-
-    pub fn from_path_or_fallback<P: AsRef<Path>>(path: P) -> Self {
-        Self::from_path_strict(path).unwrap_or(Self::Fallback(SimpleCpuEmbeddingProvider))
+    /// Inicializa o provedor sintético determinístico para testes herméticos/offline.
+    pub fn new_fallback() -> Self {
+        Self::Fallback(SimpleCpuEmbeddingProvider)
     }
 
     pub fn is_fallback(&self) -> bool {

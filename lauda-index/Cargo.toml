@@ -11,14 +11,6 @@ lauda-types = { path = "../lauda-types" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 urupema = { version = "0.1.3-dev.2", registry = "gambi" }
-candle-core = { version = "0.11", optional = true }
-candle-nn = { version = "0.11", optional = true }
-candle-transformers = { version = "0.11", optional = true }
-tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"], optional = true }
-
-[features]
-default = ["candle"]
-candle = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers", "dep:tokenizers"]
 
 [dev-dependencies]
 tempfile = "3"

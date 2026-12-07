@@ -46,8 +46,8 @@ fn test_dynamic_embedding_provider_passage_and_fallback_mutation() {
     assert_eq!(vec_empty.len(), 384);
     assert_eq!(vec_empty[0], 0.0);
 
-    // Valida fallback quando o arquivo não existe
-    let fallback = DynamicEmbeddingProvider::from_path_or_fallback("/var/lib/inexistente.onnx");
+    // Valida variante fallback explícita para testes offline
+    let fallback = DynamicEmbeddingProvider::new_fallback();
     assert!(fallback.is_fallback());
     assert!(!fallback.is_neural());
     assert_eq!(fallback.embed_query("consulta").len(), 384);

@@ -150,12 +150,10 @@ fn test_semantic_search_retrieves_synonyms_without_exact_lexical_match() {
 
 #[test]
 fn test_dynamic_embedding_provider_fallback() {
-    // Quando inicializado com caminho inexistente, DynamicEmbeddingProvider usa fallback gracioso sem pânico
-    let dynamic =
-        DynamicEmbeddingProvider::from_path_or_fallback("/caminho/inexistente/modelo.onnx");
+    let dynamic = DynamicEmbeddingProvider::new_fallback();
     assert!(
         dynamic.is_fallback(),
-        "Deveria estar em modo fallback devido ao arquivo inexistente"
+        "Deveria estar em modo fallback explícito"
     );
 
     let vec = dynamic.embed_query("teste de query de fallback");
