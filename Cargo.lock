@@ -3155,7 +3155,7 @@ dependencies = [
 
 [[package]]
 name = "lauda-client"
-version = "0.6.0-dev.235+20261207.289803a"
+version = "0.6.0-dev.236+20261207.b204afb"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3186,7 +3186,7 @@ dependencies = [
 
 [[package]]
 name = "lauda-index"
-version = "0.6.0-dev.235+20261207.289803a"
+version = "0.6.0-dev.236+20261207.b204afb"
 dependencies = [
  "lauda-types",
  "serde",
@@ -3197,7 +3197,7 @@ dependencies = [
 
 [[package]]
 name = "lauda-server"
-version = "0.6.0-dev.235+20261207.289803a"
+version = "0.6.0-dev.236+20261207.b204afb"
 dependencies = [
  "async-trait",
  "axum",
@@ -3234,7 +3234,7 @@ dependencies = [
 
 [[package]]
 name = "lauda-types"
-version = "0.6.0-dev.235+20261207.289803a"
+version = "0.6.0-dev.236+20261207.b204afb"
 dependencies = [
  "serde",
  "serde_json",

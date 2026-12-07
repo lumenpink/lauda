@@ -249,8 +249,21 @@ pub async fn dispatch_smtp_raw(
 }
 
 impl MaildirBackend {
+    fn ensure_standard_mailboxes(base_dir: &Path) {
+        if !base_dir.exists() {
+            return;
+        }
+        for folder in [".Archive", ".Trash", ".Drafts", ".Sent"] {
+            let folder_dir = base_dir.join(folder);
+            for sub in ["cur", "new", "tmp"] {
+                let _ = std::fs::create_dir_all(folder_dir.join(sub));
+            }
+        }
+    }
+
     pub fn new(base_dir: impl Into<PathBuf>) -> Self {
         let dir: PathBuf = base_dir.into();
+        Self::ensure_standard_mailboxes(&dir);
         let db_path = dir.join(".lauda_index.db");
         let sqlite_index = SqliteIndexStore::open(&db_path).ok();
         let smtp_host =
@@ -276,6 +289,7 @@ impl MaildirBackend {
         smtp_port: u16,
     ) -> Self {
         let dir: PathBuf = base_dir.into();
+        Self::ensure_standard_mailboxes(&dir);
         let db_path = dir.join(".lauda_index.db");
         let sqlite_index = SqliteIndexStore::open(&db_path).ok();
         Self {
@@ -475,8 +489,8 @@ impl MaildirBackend {
         }
     }
 
-    fn resolve_mailbox_dir(&self, mailbox: &str) -> Result<PathBuf, BackendError> {
-        let dir = match mailbox.to_uppercase().as_str() {
+    fn canonical_mailbox_dir(&self, mailbox: &str) -> PathBuf {
+        match mailbox.to_uppercase().as_str() {
             "INBOX" => self.base_dir.clone(),
             "SENT" => self.base_dir.join(".Sent"),
             "DRAFTS" => self.base_dir.join(".Drafts"),
@@ -484,23 +498,17 @@ impl MaildirBackend {
             "JUNK" | "SPAM" => self.base_dir.join(".Junk"),
             "ARCHIVE" => self.base_dir.join(".Archive"),
             "ALL" => self.base_dir.join(".All"),
-            other => {
-                let custom = self.base_dir.join(format!(".{}", other));
-                if custom.exists() {
-                    custom
-                } else {
-                    return Err(BackendError::NotFound(format!(
-                        "Caixa postal '{}' não encontrada",
-                        mailbox
-                    )));
-                }
-            }
-        };
+            _ => self.base_dir.join(format!(".{}", mailbox)),
+        }
+    }
+
+    fn resolve_mailbox_dir(&self, mailbox: &str) -> Result<PathBuf, BackendError> {
+        let dir = self.canonical_mailbox_dir(mailbox);
 
         if !dir.exists() {
             return Err(BackendError::NotFound(format!(
-                "Diretório da caixa postal não existe: {:?}",
-                dir
+                "Caixa postal '{}' não encontrada",
+                mailbox
             )));
         }
 
@@ -1454,12 +1462,10 @@ impl MailBackend for MaildirBackend {
                 ))
             })?;
 
-        let dest_dir = if dest_box.eq_ignore_ascii_case("INBOX") {
-            self.base_dir.clone()
-        } else {
-            self.base_dir.join(format!(".{}", dest_box))
-        };
-
+        let dest_dir = self.canonical_mailbox_dir(dest_box);
+        for sub in ["new", "tmp"] {
+            let _ = std::fs::create_dir_all(dest_dir.join(sub));
+        }
         let target_dir = dest_dir.join("cur");
         std::fs::create_dir_all(&target_dir).map_err(|e| BackendError::Internal(e.to_string()))?;
         let target_path = target_dir.join(&filename);
