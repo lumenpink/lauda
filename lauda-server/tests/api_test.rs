@@ -39,6 +39,7 @@ fn setup_test_backend() -> Arc<InMemoryMailBackend> {
                 is_read: false,
                 is_flagged: true,
                 crypto_meta: None,
+                ..Default::default()
             },
             attachments: Vec::new(),
             txt_auto: Some("# Bem-vindo\nLeitura em texto puro rápida.".to_string()),
@@ -171,6 +172,7 @@ async fn test_login_success_and_protected_flow() {
         subject: "Olá do Smolclient".to_string(),
         body: "Testando envio via lauda-server.".to_string(),
         attachments: vec![],
+        ..Default::default()
     })
     .unwrap();
 
@@ -303,6 +305,7 @@ async fn test_mua_flag_move_and_attachment_endpoints() {
                 is_read: false,
                 is_flagged: false,
                 crypto_meta: None,
+                ..Default::default()
             },
             attachments: vec![lauda_types::AttachmentMeta {
                 id: 0,

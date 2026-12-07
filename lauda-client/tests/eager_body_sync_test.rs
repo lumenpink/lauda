@@ -54,6 +54,7 @@ async fn test_eager_prefetch_bodies_within_90_days() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
     let msg_recent = Message {
         envelope: env_recent.clone(),
@@ -75,6 +76,7 @@ async fn test_eager_prefetch_bodies_within_90_days() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
     let msg_old = Message {
         envelope: env_old.clone(),
@@ -96,6 +98,7 @@ async fn test_eager_prefetch_bodies_within_90_days() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
     let msg_cached = Message {
         envelope: env_cached.clone(),
@@ -165,6 +168,7 @@ async fn test_mutation_detection_on_prefetch_cutoff_and_caching() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
     let parsed_85d = LocalMessageCache::parse_iso_date_to_unix(&env_85d.date).expect("parse 85d");
     assert!(
@@ -194,6 +198,7 @@ async fn test_mutation_detection_on_prefetch_cutoff_and_caching() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
     client.add_message(
         "INBOX",

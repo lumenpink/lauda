@@ -27,6 +27,7 @@ fn test_sqlite_index_store_crud_and_reconciliation() {
             is_read: true,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         attachments: vec![],
         txt_auto: Some("Transferência recebida no valor de R$ 500,00 via chave CPF.".to_string()),
@@ -45,6 +46,7 @@ fn test_sqlite_index_store_crud_and_reconciliation() {
             is_read: false,
             is_flagged: true,
             crypto_meta: None,
+            ..Default::default()
         },
         attachments: vec![],
         txt_auto: Some("Segue em anexo o relatório referente ao terceiro trimestre.".to_string()),
@@ -131,6 +133,7 @@ fn test_purge_mismatched_dimensions_contract() {
             is_read: true,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         attachments: vec![],
         txt_auto: Some("Conteudo em 384 dimensoes".to_string()),
@@ -148,6 +151,7 @@ fn test_purge_mismatched_dimensions_contract() {
             is_read: false,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         attachments: vec![],
         txt_auto: Some("Conteudo em 768 dimensoes".to_string()),
@@ -199,6 +203,7 @@ fn test_purge_mismatched_dimensions_mutation_coverage() {
             is_read: true,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         attachments: vec![],
         txt_auto: Some("Texto preservado".to_string()),

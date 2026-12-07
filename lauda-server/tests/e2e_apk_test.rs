@@ -342,6 +342,7 @@ async fn test_e2e_apk_mobile_client_live_server_full_loop() {
                 is_read: false,
                 is_flagged: false,
                 crypto_meta: None,
+                ..Default::default()
             },
             attachments: Vec::new(),
             txt_auto: Some(sample_md.to_string()),
@@ -443,6 +444,7 @@ async fn test_e2e_apk_mobile_client_live_server_full_loop() {
                 subject: "Re: Bem-vindo ao Lauda Android".to_string(),
                 body: "Confirmacao de recebimento pelo cliente mobile em aarch64.".to_string(),
                 attachments: vec![],
+                ..Default::default()
             },
         )
         .await;

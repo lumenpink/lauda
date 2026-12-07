@@ -26,6 +26,7 @@ fn index_message_semantic_strict_aborts_without_partial_vectors_on_error() {
             is_read: false,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some("Corpo da mensagem para indexacao estrita.".to_string()),
         txt_original: None,
@@ -75,6 +76,7 @@ fn mutation_partial_segment_failure_leaves_no_partial_embeddings() {
             is_read: false,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some(
             "Primeiro paragrafo valido.\n\nSegundo paragrafo que vai falhar.".to_string(),

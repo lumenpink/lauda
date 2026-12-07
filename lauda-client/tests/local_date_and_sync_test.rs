@@ -43,6 +43,7 @@ async fn test_prefetch_prioritizes_most_recent_date_over_uid() {
             cc: None,
             has_attachments: false,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some("corpo antiga".to_string()),
         txt_original: None,
@@ -62,6 +63,7 @@ async fn test_prefetch_prioritizes_most_recent_date_over_uid() {
             cc: None,
             has_attachments: false,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some("corpo nova".to_string()),
         txt_original: None,

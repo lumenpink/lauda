@@ -31,4 +31,19 @@ pub struct ComposeForm {
     /// Anexos adicionados na redação.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentUpload>,
+    /// Identificador da thread ao responder uma conversa existente.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    /// Message-ID da mensagem respondida para encadear In-Reply-To e References.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_reply_to_message_id: Option<String>,
+}
+
+/// Resposta retornada pelo envio de mensagem (`/compose` ou envio de rascunho).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComposeResponse {
+    pub message_id: String,
+    pub thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<u32>,
 }

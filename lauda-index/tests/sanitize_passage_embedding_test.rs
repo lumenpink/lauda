@@ -47,6 +47,7 @@ fn index_message_semantic_strict_strips_urls_and_skips_url_only_segments_preserv
             is_read: false,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some(
             "https://tracking.example.com/only-link?token=abcdef\n\nDesconto de 40% em cursos Rust https://promo.example.com/deal"
@@ -93,6 +94,7 @@ fn mutation_sync_index_message_semantic_also_sanitizes_urls() {
             is_read: false,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some("Pague aqui https://pay.example.com/123456".to_string()),
         txt_original: None,

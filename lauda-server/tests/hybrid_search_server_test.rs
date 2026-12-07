@@ -24,6 +24,7 @@ fn test_sqlite_search_hybrid_conceptual_and_bm25() {
             is_read: true,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some("Prezado paciente, segue em anexo o laudo de seu hemograma completo e contagem de plaquetas.".to_string()),
         txt_original: None,
@@ -43,6 +44,7 @@ fn test_sqlite_search_hybrid_conceptual_and_bm25() {
             is_read: false,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some(
             "A fatura do seu cartão com vencimento no dia 25 está disponível para pagamento."

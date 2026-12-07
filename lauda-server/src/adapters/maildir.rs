@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use lauda_types::{
-    ComposeForm, MailboxInfo, MailboxSyncStatus, Message, MessageEnvelope, SearchResult,
+    ComposeForm, ComposeResponse, MailboxInfo, MailboxSyncStatus, Message, MessageEnvelope,
+    SearchResult, ThreadDetail, ThreadMessageItem, ThreadSummary,
     message::{
         CryptoMeta, SignatureStatus, clean_ishcondidim_preamble_html,
         clean_ishcondidim_preamble_text,
@@ -941,6 +942,15 @@ impl MaildirBackend {
             .collect();
 
         let has_attachments = !attachments.is_empty();
+        let (message_id, in_reply_to, references) =
+            crate::domain::threading::extract_threading_headers(&parsed);
+        let thread_id = Some(crate::domain::threading::resolve_thread_id(
+            message_id.as_deref(),
+            in_reply_to.as_deref(),
+            &references,
+            &subject,
+            &sender,
+        ));
 
         let envelope = MessageEnvelope {
             uid,
@@ -952,6 +962,9 @@ impl MaildirBackend {
             cc,
             has_attachments,
             crypto_meta,
+            thread_id,
+            message_id,
+            in_reply_to,
         };
 
         Some(Message {
@@ -1012,6 +1025,15 @@ impl MaildirBackend {
                         Ok(()) => {
                             if let Some(doc) = temp_index.documents().get(&uid) {
                                 let _ = store.save_document(mailbox, doc, 0);
+                                let tid = msg.envelope.thread_id.as_deref().unwrap_or("");
+                                let _ = store.save_thread_metadata(
+                                    mailbox,
+                                    uid,
+                                    msg.envelope.message_id.as_deref(),
+                                    msg.envelope.in_reply_to.as_deref(),
+                                    &[],
+                                    tid,
+                                );
                             }
                         }
                         Err(err) => {
@@ -1029,6 +1051,92 @@ impl MaildirBackend {
                 tokio::time::sleep(Duration::from_millis(15)).await;
             }
         }
+        let _ = store.backfill_threads();
+    }
+
+    /// Sincroniza metadados de threads de todas as caixas padrão no índice SQLite (backfill).
+    pub async fn sync_all_mailboxes_once(&self) {
+        let Some(ref store) = self.sqlite_index else {
+            return;
+        };
+        let boxes = [
+            ("INBOX", self.base_dir.clone()),
+            ("Sent", self.base_dir.join(".Sent")),
+            ("Archive", self.base_dir.join(".Archive")),
+            ("Trash", self.base_dir.join(".Trash")),
+        ];
+        for (box_name, dir) in boxes {
+            if !dir.exists() {
+                continue;
+            }
+            let (prefix_to_uid, _) = self.load_uid_maps(&dir);
+            let mut fallback_uid = 0u32;
+            for sub in ["cur", "new"] {
+                let sub_dir = dir.join(sub);
+                let Ok(entries) = std::fs::read_dir(sub_dir) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let fname = entry.file_name().to_string_lossy().to_string();
+                    if fname.starts_with('.') {
+                        continue;
+                    }
+                    let prefix = Self::extract_prefix(&fname);
+                    let uid = prefix_to_uid.get(prefix).copied().unwrap_or_else(|| {
+                        fallback_uid += 1;
+                        fallback_uid
+                    });
+                    if let Ok(bytes) = std::fs::read(entry.path())
+                        && let Some(parsed) = MessageParser::default().parse_headers(&bytes)
+                    {
+                        let subject = parsed.subject().unwrap_or("(Sem assunto)").to_string();
+                        let sender = parsed
+                            .from()
+                            .map(Self::format_address)
+                            .unwrap_or_else(|| "Desconhecido".to_string());
+                        let date = parsed
+                            .date()
+                            .map(|d| d.to_rfc3339())
+                            .unwrap_or_else(|| "2026-10-05T00:00:00Z".to_string());
+                        let (is_read, is_flagged) = Self::parse_maildir_flags(sub, &fname);
+                        let (mid, irt, refs) =
+                            crate::domain::threading::extract_threading_headers(&parsed);
+                        let tid = crate::domain::threading::resolve_thread_id(
+                            mid.as_deref(),
+                            irt.as_deref(),
+                            &refs,
+                            &subject,
+                            &sender,
+                        );
+                        let doc = lauda_index::IndexedDoc {
+                            uid,
+                            mailbox: box_name.to_string(),
+                            sender,
+                            subject,
+                            date,
+                            is_read,
+                            is_flagged,
+                            has_attachments: false,
+                            subject_terms: std::collections::HashSet::new(),
+                            sender_terms: std::collections::HashSet::new(),
+                            term_frequencies: std::collections::HashMap::new(),
+                            doc_len: 0,
+                            segment_embeddings: Vec::new(),
+                        };
+                        let _ = store.save_document(box_name, &doc, 0);
+                        let _ = store.save_thread_metadata(
+                            box_name,
+                            uid,
+                            mid.as_deref(),
+                            irt.as_deref(),
+                            &refs,
+                            &tid,
+                        );
+                    }
+                }
+            }
+        }
+        let _ = store.backfill_threads();
     }
 }
 
@@ -1193,6 +1301,15 @@ impl MailBackend for MaildirBackend {
                     .unwrap_or(false);
 
                 let crypto_meta = Self::extract_crypto_meta_from_headers(&parsed);
+                let (message_id, in_reply_to, references) =
+                    crate::domain::threading::extract_threading_headers(&parsed);
+                let thread_id = Some(crate::domain::threading::resolve_thread_id(
+                    message_id.as_deref(),
+                    in_reply_to.as_deref(),
+                    &references,
+                    &subject,
+                    &sender,
+                ));
 
                 envelopes.push(MessageEnvelope {
                     uid,
@@ -1204,6 +1321,9 @@ impl MailBackend for MaildirBackend {
                     cc,
                     has_attachments,
                     crypto_meta,
+                    thread_id,
+                    message_id,
+                    in_reply_to,
                 });
             }
         }
@@ -1232,7 +1352,15 @@ impl MailBackend for MaildirBackend {
         })
     }
 
-    async fn send_message(&self, _username: &str, form: &ComposeForm) -> Result<(), BackendError> {
+    async fn send_message(
+        &self,
+        _username: &str,
+        form: &ComposeForm,
+    ) -> Result<ComposeResponse, BackendError> {
+        use crate::domain::threading::{
+            compute_thread_id_from_root, format_angle_message_id, format_reply_subject,
+        };
+
         let sent_dir = self.base_dir.join(".Sent").join("cur");
         let _ = std::fs::create_dir_all(&sent_dir);
 
@@ -1248,7 +1376,45 @@ impl MailBackend for MaildirBackend {
             .map(|d| d.trim_matches(&['>', ' ', '\t', '\r', '\n'][..]))
             .filter(|d| !d.is_empty())
             .unwrap_or("lauda.local");
-        let msg_id = format!("<{}.{}@{}>", timestamp, pid, sender_domain);
+        let msg_id = format!(
+            "<{}.{}.{}@{}>",
+            timestamp,
+            pid,
+            uuid::Uuid::new_v4(),
+            sender_domain
+        );
+
+        let mut in_reply_to_hdr = String::new();
+        let mut references_hdr = String::new();
+        let mut subject = form.subject.clone();
+
+        let resolved_thread_id = if let Some(ref reply_mid_raw) = form.in_reply_to_message_id {
+            let reply_mid = format_angle_message_id(reply_mid_raw);
+            in_reply_to_hdr = format!("In-Reply-To: {}\n", reply_mid);
+            subject = format_reply_subject(&subject);
+
+            let (mut refs, indexed_tid) = self
+                .sqlite_index
+                .as_ref()
+                .and_then(|s| s.find_threading_by_message_id(&reply_mid).ok().flatten())
+                .map(|(_, r, tid)| (r, Some(tid)))
+                .unwrap_or_else(|| (Vec::new(), None));
+
+            if !refs.iter().any(|r| r == &reply_mid) {
+                refs.push(reply_mid.clone());
+            }
+            references_hdr = format!("References: {}\n", refs.join(" "));
+
+            form.thread_id
+                .clone()
+                .or(indexed_tid)
+                .unwrap_or_else(|| compute_thread_id_from_root(refs.first().unwrap_or(&reply_mid)))
+        } else if let Some(ref tid) = form.thread_id {
+            subject = format_reply_subject(&subject);
+            tid.clone()
+        } else {
+            compute_thread_id_from_root(&msg_id)
+        };
 
         let cc_header = form
             .cc
@@ -1258,25 +1424,29 @@ impl MailBackend for MaildirBackend {
 
         let raw_email = if form.attachments.is_empty() {
             format!(
-                "From: {}\nTo: {}\n{}Subject: {}\nDate: {}\nMessage-ID: {}\nContent-Type: text/plain; charset=utf-8\n\n{}\n",
+                "From: {}\nTo: {}\n{}Subject: {}\nDate: {}\nMessage-ID: {}\n{}{}Content-Type: text/plain; charset=utf-8\n\n{}\n",
                 form.from,
                 form.to,
                 cc_header,
-                form.subject,
+                subject,
                 chrono::Utc::now().to_rfc2822(),
                 msg_id,
+                in_reply_to_hdr,
+                references_hdr,
                 form.body
             )
         } else {
             let boundary = format!("=_lauda_{}_{}", timestamp, pid);
             let mut parts = format!(
-                "From: {}\nTo: {}\n{}Subject: {}\nDate: {}\nMessage-ID: {}\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"{}\"\n\n--{}\nContent-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: 8bit\n\n{}\n\n",
+                "From: {}\nTo: {}\n{}Subject: {}\nDate: {}\nMessage-ID: {}\n{}{}MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"{}\"\n\n--{}\nContent-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: 8bit\n\n{}\n\n",
                 form.from,
                 form.to,
                 cc_header,
-                form.subject,
+                subject,
                 chrono::Utc::now().to_rfc2822(),
                 msg_id,
+                in_reply_to_hdr,
+                references_hdr,
                 boundary,
                 boundary,
                 form.body
@@ -1298,7 +1468,7 @@ impl MailBackend for MaildirBackend {
         };
 
         let filename = format!("{}.M{}P{}.lauda:2,S", timestamp, timestamp % 1000, pid);
-        let sent_file_path = sent_dir.join(filename);
+        let sent_file_path = sent_dir.join(&filename);
         std::fs::write(&sent_file_path, &raw_email).map_err(|e| {
             BackendError::Internal(format!("Erro ao gravar mensagem em .Sent: {}", e))
         })?;
@@ -1323,7 +1493,105 @@ impl MailBackend for MaildirBackend {
         }
 
         Self::invalidate_cache_static(&sent_dir);
-        Ok(())
+        let sent_box_dir = self.base_dir.join(".Sent");
+        Self::invalidate_cache_static(&sent_box_dir);
+        let (prefix_to_uid, _) = self.load_uid_maps(&sent_box_dir);
+        let sent_uid = prefix_to_uid.get(Self::extract_prefix(&filename)).copied();
+
+        Ok(ComposeResponse {
+            message_id: msg_id,
+            thread_id: resolved_thread_id,
+            uid: sent_uid,
+        })
+    }
+
+    async fn list_threads(
+        &self,
+        username: &str,
+        mailbox: &str,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<ThreadSummary>, BackendError> {
+        let envs = self.list_messages(username, mailbox, None, None).await?;
+        let mut by_tid: HashMap<String, ThreadSummary> = HashMap::new();
+        for env in envs {
+            let tid = env
+                .thread_id
+                .clone()
+                .unwrap_or_else(|| format!("uid-{}", env.uid));
+            let entry = by_tid.entry(tid.clone()).or_insert_with(|| ThreadSummary {
+                thread_id: tid,
+                subject: env.subject.clone(),
+                participants: Vec::new(),
+                count: 0,
+                unread_count: 0,
+                last_date: env.date.clone(),
+                last_uid: env.uid,
+            });
+            entry.count += 1;
+            if !env.is_read {
+                entry.unread_count += 1;
+            }
+            if !entry.participants.contains(&env.sender) {
+                entry.participants.push(env.sender.clone());
+            }
+            if env.date >= entry.last_date {
+                entry.last_date = env.date.clone();
+                entry.last_uid = env.uid;
+            }
+        }
+        let mut threads: Vec<ThreadSummary> = by_tid.into_values().collect();
+        threads.sort_by(|a, b| b.last_date.cmp(&a.last_date));
+        let off = offset.unwrap_or(0);
+        let lim = limit.unwrap_or(usize::MAX);
+        Ok(threads.into_iter().skip(off).take(lim).collect())
+    }
+
+    async fn get_thread(
+        &self,
+        username: &str,
+        thread_id: &str,
+    ) -> Result<ThreadDetail, BackendError> {
+        let mut items: Vec<ThreadMessageItem> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+
+        for box_name in ["INBOX", "Sent", "Archive", "Trash", "Junk"] {
+            if let Ok(envs) = self.list_messages(username, box_name, None, None).await {
+                for env in envs {
+                    if env.thread_id.as_deref() == Some(thread_id)
+                        && seen.insert((box_name.to_string(), env.uid))
+                        && let Ok(msg) = self.get_message(username, box_name, env.uid).await
+                    {
+                        items.push(ThreadMessageItem {
+                            mailbox: box_name.to_string(),
+                            message: msg,
+                        });
+                    }
+                }
+            }
+        }
+
+        if items.is_empty() {
+            return Err(BackendError::NotFound(format!(
+                "Thread '{}' não encontrada",
+                thread_id
+            )));
+        }
+
+        items.sort_by(|a, b| {
+            a.message
+                .envelope
+                .date
+                .cmp(&b.message.envelope.date)
+                .then_with(|| a.message.envelope.uid.cmp(&b.message.envelope.uid))
+        });
+
+        let subject = items[0].message.envelope.subject.clone();
+        Ok(ThreadDetail {
+            thread_id: thread_id.to_string(),
+            subject,
+            messages: items,
+        })
     }
 
     async fn mark_message_read(

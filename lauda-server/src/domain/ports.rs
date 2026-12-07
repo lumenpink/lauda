@@ -1,5 +1,8 @@
 use async_trait::async_trait;
-use lauda_types::{ComposeForm, MailboxInfo, Message, MessageEnvelope, SearchResult};
+use lauda_types::{
+    ComposeForm, ComposeResponse, MailboxInfo, Message, MessageEnvelope, SearchResult,
+    ThreadDetail, ThreadSummary,
+};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -30,7 +33,32 @@ pub trait MailBackend: Send + Sync {
         mailbox: &str,
         uid: u32,
     ) -> Result<Message, BackendError>;
-    async fn send_message(&self, username: &str, form: &ComposeForm) -> Result<(), BackendError>;
+    async fn send_message(
+        &self,
+        username: &str,
+        form: &ComposeForm,
+    ) -> Result<ComposeResponse, BackendError>;
+    async fn list_threads(
+        &self,
+        username: &str,
+        mailbox: &str,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<ThreadSummary>, BackendError> {
+        let _ = (username, mailbox, limit, offset);
+        Ok(Vec::new())
+    }
+    async fn get_thread(
+        &self,
+        username: &str,
+        thread_id: &str,
+    ) -> Result<ThreadDetail, BackendError> {
+        let _ = username;
+        Err(BackendError::NotFound(format!(
+            "Thread '{}' não encontrada",
+            thread_id
+        )))
+    }
     async fn mark_message_read(
         &self,
         username: &str,

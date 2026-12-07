@@ -15,6 +15,7 @@ fn test_compose_form_bcc_outbox_queue_contract() {
         subject: "Teste com CCO".to_string(),
         body: "Corpo do e-mail".to_string(),
         attachments: vec![],
+        ..Default::default()
     };
 
     let item = queue.enqueue(form.clone(), 12345).expect("enqueue com bcc");

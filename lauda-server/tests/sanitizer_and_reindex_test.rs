@@ -80,6 +80,7 @@ fn test_sqlite_index_clear_mailbox_and_reindex_reconciliation() {
             is_read: true,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         attachments: vec![],
         txt_auto: Some("Corpo antigo com ruido.".to_string()),

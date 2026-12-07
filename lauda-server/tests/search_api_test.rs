@@ -38,6 +38,7 @@ fn setup_search_backend() -> Arc<InMemoryMailBackend> {
                 is_read: true,
                 is_flagged: false,
                 crypto_meta: None,
+                ..Default::default()
             },
             attachments: Vec::new(),
             txt_auto: Some(
@@ -65,6 +66,7 @@ fn setup_search_backend() -> Arc<InMemoryMailBackend> {
                 is_read: false,
                 is_flagged: true,
                 crypto_meta: None,
+                ..Default::default()
             },
             attachments: Vec::new(),
             txt_auto: Some(

@@ -18,6 +18,7 @@ fn test_mark_envelope_read_updates_cache_and_message() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
 
     cache
@@ -78,6 +79,7 @@ fn test_atomic_offline_message_retrieval_within_90_days() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
 
     let full_msg = Message {
@@ -145,6 +147,7 @@ fn test_mutation_detection_on_cache_and_90d_cutoff() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
     cache
         .save_envelopes("INBOX", std::slice::from_ref(&envelope))

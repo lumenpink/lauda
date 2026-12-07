@@ -52,6 +52,7 @@ fn test_sqlite_message_cache_lifecycle() {
             cc: None,
             has_attachments: false,
             crypto_meta: Some(crypto),
+            ..Default::default()
         },
         MessageEnvelope {
             uid: 102,
@@ -63,6 +64,7 @@ fn test_sqlite_message_cache_lifecycle() {
             cc: Some("team@example.com".to_string()),
             has_attachments: true,
             crypto_meta: None,
+            ..Default::default()
         },
     ];
 
@@ -109,6 +111,7 @@ fn test_sqlite_message_cache_lifecycle() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
     let old_msg = Message {
         envelope: old_env.clone(),

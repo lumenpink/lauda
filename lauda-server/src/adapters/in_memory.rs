@@ -3,7 +3,8 @@ use std::sync::RwLock;
 
 use async_trait::async_trait;
 use lauda_types::{
-    ComposeForm, MailboxInfo, MailboxSyncStatus, Message, MessageEnvelope, SearchResult,
+    ComposeForm, ComposeResponse, MailboxInfo, MailboxSyncStatus, Message, MessageEnvelope,
+    SearchResult, ThreadDetail, ThreadMessageItem, ThreadSummary,
 };
 
 use crate::domain::{BackendError, MailBackend};
@@ -112,12 +113,120 @@ impl MailBackend for InMemoryMailBackend {
         )))
     }
 
-    async fn send_message(&self, username: &str, form: &ComposeForm) -> Result<(), BackendError> {
+    async fn send_message(
+        &self,
+        username: &str,
+        form: &ComposeForm,
+    ) -> Result<ComposeResponse, BackendError> {
+        use crate::domain::threading::{
+            compute_thread_id_from_root, format_angle_message_id, normalize_subject,
+        };
+
         self.sent
             .write()
             .unwrap()
             .push((username.to_string(), form.clone()));
-        Ok(())
+        let msg_id = format!("<{}@inmemory.lauda>", uuid::Uuid::new_v4());
+        let thread_id = if let Some(ref tid) = form.thread_id {
+            tid.clone()
+        } else if let Some(ref parent) = form.in_reply_to_message_id {
+            compute_thread_id_from_root(parent)
+        } else {
+            compute_thread_id_from_root(&format_angle_message_id(&msg_id))
+        };
+        let _ = normalize_subject(&form.subject);
+        Ok(ComposeResponse {
+            message_id: msg_id,
+            thread_id,
+            uid: None,
+        })
+    }
+
+    async fn list_threads(
+        &self,
+        username: &str,
+        mailbox: &str,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<ThreadSummary>, BackendError> {
+        let envs = self.list_messages(username, mailbox, None, None).await?;
+        let mut by_tid: std::collections::HashMap<String, ThreadSummary> =
+            std::collections::HashMap::new();
+        for env in envs {
+            let tid = env
+                .thread_id
+                .clone()
+                .unwrap_or_else(|| format!("uid-{}", env.uid));
+            let entry = by_tid.entry(tid.clone()).or_insert_with(|| ThreadSummary {
+                thread_id: tid,
+                subject: env.subject.clone(),
+                participants: Vec::new(),
+                count: 0,
+                unread_count: 0,
+                last_date: env.date.clone(),
+                last_uid: env.uid,
+            });
+            entry.count += 1;
+            if !env.is_read {
+                entry.unread_count += 1;
+            }
+            if !entry.participants.contains(&env.sender) {
+                entry.participants.push(env.sender.clone());
+            }
+            if env.date >= entry.last_date {
+                entry.last_date = env.date.clone();
+                entry.last_uid = env.uid;
+            }
+        }
+        let mut threads: Vec<ThreadSummary> = by_tid.into_values().collect();
+        threads.sort_by(|a, b| b.last_date.cmp(&a.last_date));
+        let off = offset.unwrap_or(0);
+        let lim = limit.unwrap_or(usize::MAX);
+        Ok(threads.into_iter().skip(off).take(lim).collect())
+    }
+
+    async fn get_thread(
+        &self,
+        username: &str,
+        thread_id: &str,
+    ) -> Result<ThreadDetail, BackendError> {
+        let guard = self.messages.read().unwrap();
+        let user_boxes = guard
+            .get(username)
+            .ok_or_else(|| BackendError::NotFound("Usuário não encontrado".to_string()))?;
+        let mut items = Vec::new();
+        for (box_name, msgs) in user_boxes {
+            if box_name.eq_ignore_ascii_case("Drafts") {
+                continue;
+            }
+            for m in msgs {
+                if m.envelope.thread_id.as_deref() == Some(thread_id) {
+                    items.push(ThreadMessageItem {
+                        mailbox: box_name.clone(),
+                        message: m.clone(),
+                    });
+                }
+            }
+        }
+        if items.is_empty() {
+            return Err(BackendError::NotFound(format!(
+                "Thread '{}' não encontrada",
+                thread_id
+            )));
+        }
+        items.sort_by(|a, b| {
+            a.message
+                .envelope
+                .date
+                .cmp(&b.message.envelope.date)
+                .then_with(|| a.message.envelope.uid.cmp(&b.message.envelope.uid))
+        });
+        let subject = items[0].message.envelope.subject.clone();
+        Ok(ThreadDetail {
+            thread_id: thread_id.to_string(),
+            subject,
+            messages: items,
+        })
     }
 
     async fn mark_message_read(

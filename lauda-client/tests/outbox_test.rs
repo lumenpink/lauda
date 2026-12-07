@@ -19,6 +19,7 @@ fn test_outbox_queue_lifecycle() {
         subject: "Primeiro Teste".to_string(),
         body: "Texto do teste 1".to_string(),
         attachments: vec![],
+        ..Default::default()
     };
 
     let item1 = queue.enqueue(form1.clone(), 1000).expect("enqueue 1");
@@ -34,6 +35,7 @@ fn test_outbox_queue_lifecycle() {
         subject: "Segundo Teste".to_string(),
         body: "Texto do teste 2".to_string(),
         attachments: vec![],
+        ..Default::default()
     };
 
     let item2 = queue.enqueue(form2.clone(), 1005).expect("enqueue 2");

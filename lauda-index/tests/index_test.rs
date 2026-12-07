@@ -22,6 +22,7 @@ fn mock_message(
             cc: None,
             has_attachments: attachments,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some(body.to_string()),
         txt_original: None,

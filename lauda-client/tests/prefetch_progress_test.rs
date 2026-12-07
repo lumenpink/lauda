@@ -20,6 +20,7 @@ fn make_msg(uid: u32, date: &str) -> Message {
             cc: None,
             has_attachments: false,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some(format!("Corpo da mensagem {}", uid)),
         txt_original: None,

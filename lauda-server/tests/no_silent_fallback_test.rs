@@ -22,6 +22,7 @@ fn search_hybrid_fails_explicitly_when_ollama_is_unreachable() {
             is_read: false,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some("Sua fatura vence dia 10.".to_string()),
         txt_original: None,

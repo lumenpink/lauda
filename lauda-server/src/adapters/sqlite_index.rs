@@ -217,6 +217,19 @@ impl SqliteIndexStore {
              CREATE INDEX IF NOT EXISTS idx_inverted_term_box ON inverted_index(term, mailbox);
              CREATE INDEX IF NOT EXISTS idx_inverted_bm25_covering ON inverted_index(term, mailbox, tf, uid);",
         )?;
+
+        for alter_sql in [
+            "ALTER TABLE indexed_documents ADD COLUMN message_id TEXT",
+            "ALTER TABLE indexed_documents ADD COLUMN in_reply_to TEXT",
+            "ALTER TABLE indexed_documents ADD COLUMN references_json TEXT",
+            "ALTER TABLE indexed_documents ADD COLUMN thread_id TEXT",
+        ] {
+            let _ = conn.execute(alter_sql, []);
+        }
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_indexed_docs_thread ON indexed_documents(thread_id);
+             CREATE INDEX IF NOT EXISTS idx_indexed_docs_msgid ON indexed_documents(message_id);",
+        )?;
         Ok(())
     }
 
@@ -614,6 +627,7 @@ impl SqliteIndexStore {
 
         let sql = format!(
             "SELECT d.uid, d.subject, d.sender, d.date, d.is_read, d.is_flagged, d.has_attachments,
+                    d.thread_id, d.message_id, d.in_reply_to,
                     SUM(i.tf) AS score
              FROM inverted_index i
              JOIN indexed_documents d ON d.mailbox = i.mailbox AND d.uid = i.uid
@@ -641,6 +655,9 @@ impl SqliteIndexStore {
             let is_read: bool = row.get::<_, i64>(4)? != 0;
             let is_flagged: bool = row.get::<_, i64>(5)? != 0;
             let has_attachments: bool = row.get::<_, i64>(6)? != 0;
+            let thread_id: Option<String> = row.get(7)?;
+            let message_id: Option<String> = row.get(8)?;
+            let in_reply_to: Option<String> = row.get(9)?;
             Ok(MessageEnvelope {
                 uid,
                 subject,
@@ -651,6 +668,9 @@ impl SqliteIndexStore {
                 is_read,
                 is_flagged,
                 crypto_meta: None,
+                thread_id,
+                message_id,
+                in_reply_to,
             })
         })?;
 
@@ -780,6 +800,7 @@ impl SqliteIndexStore {
                         is_read,
                         is_flagged,
                         crypto_meta: None,
+                        ..Default::default()
                     })
                 })?;
                 return Ok(rows.flatten().collect());
@@ -803,7 +824,8 @@ impl SqliteIndexStore {
             .join(", ");
 
         let sql_docs = format!(
-            "SELECT uid, subject, sender, date, is_read, is_flagged, has_attachments
+            "SELECT uid, subject, sender, date, is_read, is_flagged, has_attachments,
+                    thread_id, message_id, in_reply_to
              FROM indexed_documents
              WHERE mailbox = ?1 AND uid IN ({})",
             uid_placeholders
@@ -828,6 +850,9 @@ impl SqliteIndexStore {
                 let is_read: bool = row.get::<_, i64>(4)? != 0;
                 let is_flagged: bool = row.get::<_, i64>(5)? != 0;
                 let has_attachments: bool = row.get::<_, i64>(6)? != 0;
+                let thread_id: Option<String> = row.get(7)?;
+                let message_id: Option<String> = row.get(8)?;
+                let in_reply_to: Option<String> = row.get(9)?;
                 Ok((
                     uid,
                     MessageEnvelope {
@@ -840,6 +865,9 @@ impl SqliteIndexStore {
                         is_read,
                         is_flagged,
                         crypto_meta: None,
+                        thread_id,
+                        message_id,
+                        in_reply_to,
                     },
                 ))
             })?;
@@ -990,5 +1018,214 @@ impl SqliteIndexStore {
         }
 
         Ok(list)
+    }
+
+    /// Persiste metadados de encadeamento (`message_id`, `in_reply_to`, `references`, `thread_id`).
+    pub fn save_thread_metadata(
+        &self,
+        mailbox: &str,
+        uid: u32,
+        message_id: Option<&str>,
+        in_reply_to: Option<&str>,
+        references: &[String],
+        thread_id: &str,
+    ) -> Result<(), rusqlite::Error> {
+        let refs_json = serde_json::to_string(references).unwrap_or_else(|_| "[]".to_string());
+        let conn = self.write_conn.lock().unwrap();
+        conn.execute(
+            "UPDATE indexed_documents
+             SET message_id = ?1, in_reply_to = ?2, references_json = ?3, thread_id = ?4
+             WHERE mailbox = ?5 AND uid = ?6",
+            params![message_id, in_reply_to, refs_json, thread_id, mailbox, uid],
+        )?;
+        Ok(())
+    }
+
+    /// Calcula `thread_id` em lote para documentos existentes ainda sem `thread_id` (backfill).
+    pub fn backfill_threads(&self) -> Result<usize, rusqlite::Error> {
+        use crate::domain::threading::{
+            compute_thread_id_from_root, normalize_message_id, normalize_subject,
+        };
+
+        struct RowMeta {
+            mailbox: String,
+            uid: u32,
+            subject: String,
+            sender: String,
+            date: String,
+            message_id: Option<String>,
+            in_reply_to: Option<String>,
+            references: Vec<String>,
+            thread_id: Option<String>,
+        }
+
+        let rows: Vec<RowMeta> = {
+            let conn = self.read_conn.lock().unwrap();
+            let mut stmt = conn.prepare(
+                "SELECT mailbox, uid, subject, sender, date, message_id, in_reply_to, references_json, thread_id
+                 FROM indexed_documents
+                 ORDER BY date ASC, uid ASC",
+            )?;
+            let mapped = stmt.query_map([], |r| {
+                let refs_raw: Option<String> = r.get(7)?;
+                let references: Vec<String> = refs_raw
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .unwrap_or_default();
+                Ok(RowMeta {
+                    mailbox: r.get(0)?,
+                    uid: r.get(1)?,
+                    subject: r.get(2)?,
+                    sender: r.get(3)?,
+                    date: r.get(4)?,
+                    message_id: r.get(5)?,
+                    in_reply_to: r.get(6)?,
+                    references,
+                    thread_id: r.get(8)?,
+                })
+            })?;
+            mapped.flatten().collect()
+        };
+
+        if rows.is_empty() {
+            return Ok(0);
+        }
+
+        // Mapa norm(message_id) -> norm(parent) para resolver cadeias multi-hop até a raiz
+        let mut parent_map: HashMap<String, String> = HashMap::new();
+        for row in &rows {
+            if let Some(ref mid) = row.message_id {
+                let norm_mid = normalize_message_id(mid);
+                if let Some(first_ref) = row.references.first() {
+                    let norm_root = normalize_message_id(first_ref);
+                    if !norm_root.is_empty() && norm_root != norm_mid {
+                        parent_map.insert(norm_mid, norm_root);
+                    }
+                } else if let Some(ref parent) = row.in_reply_to {
+                    let norm_parent = normalize_message_id(parent);
+                    if !norm_parent.is_empty() && norm_parent != norm_mid {
+                        parent_map.insert(norm_mid, norm_parent);
+                    }
+                }
+            }
+        }
+
+        let resolve_root = |start: &str| -> String {
+            let mut curr = normalize_message_id(start);
+            let mut seen = HashSet::new();
+            while let Some(next) = parent_map.get(&curr) {
+                if !seen.insert(curr.clone()) {
+                    break;
+                }
+                curr = next.clone();
+            }
+            curr
+        };
+
+        // Fallback de 30 dias para mensagens sem cabeçalhos de encadeamento
+        let mut fallback_buckets: HashMap<(String, String), Vec<(i64, String)>> = HashMap::new();
+        let mut updates: Vec<(String, u32, String)> = Vec::new();
+
+        for row in &rows {
+            let computed = if let Some(first_ref) = row.references.first() {
+                compute_thread_id_from_root(&resolve_root(first_ref))
+            } else if let Some(ref parent) = row.in_reply_to {
+                compute_thread_id_from_root(&resolve_root(parent))
+            } else if let Some(ref mid) = row.message_id {
+                compute_thread_id_from_root(&resolve_root(mid))
+            } else {
+                let ts = DateTime::parse_from_rfc3339(&row.date)
+                    .map(|d| d.timestamp())
+                    .unwrap_or(0);
+                let key = (
+                    normalize_subject(&row.subject),
+                    row.sender.trim().to_ascii_lowercase(),
+                );
+                let bucket = fallback_buckets.entry(key.clone()).or_default();
+                if let Some((_, existing_tid)) = bucket
+                    .iter()
+                    .rev()
+                    .find(|(prev_ts, _)| (ts - *prev_ts).abs() <= 30 * 86_400)
+                {
+                    existing_tid.clone()
+                } else {
+                    let seed = format!("fallback:{}|{}|{}", key.0, key.1, ts);
+                    let tid = compute_thread_id_from_root(&seed);
+                    bucket.push((ts, tid.clone()));
+                    tid
+                }
+            };
+
+            if row.thread_id.as_deref() != Some(computed.as_str()) {
+                updates.push((row.mailbox.clone(), row.uid, computed));
+            }
+        }
+
+        if updates.is_empty() {
+            return Ok(0);
+        }
+
+        let count = updates.len();
+        let mut conn = self.write_conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "UPDATE indexed_documents SET thread_id = ?1 WHERE mailbox = ?2 AND uid = ?3",
+            )?;
+            for (mailbox, uid, tid) in updates {
+                stmt.execute(params![tid, mailbox, uid])?;
+            }
+        }
+        tx.commit()?;
+        Ok(count)
+    }
+
+    /// Retorna `(mailbox, uid)` de todas as mensagens pertencentes a uma `thread_id`, em ordem cronológica.
+    pub fn get_thread_locations(
+        &self,
+        thread_id: &str,
+    ) -> Result<Vec<(String, u32)>, rusqlite::Error> {
+        let conn = self.read_conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT mailbox, uid
+             FROM indexed_documents
+             WHERE thread_id = ?1 AND mailbox != 'Drafts'
+             ORDER BY date ASC, uid ASC",
+        )?;
+        let rows = stmt.query_map(params![thread_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    }
+
+    /// Busca `(message_id, references, thread_id)` pelo `Message-ID` normalizado ou bruto.
+    pub fn find_threading_by_message_id(
+        &self,
+        raw_message_id: &str,
+    ) -> Result<Option<(String, Vec<String>, String)>, rusqlite::Error> {
+        use crate::domain::threading::{format_angle_message_id, normalize_message_id};
+
+        let angle = format_angle_message_id(raw_message_id);
+        let plain = normalize_message_id(raw_message_id);
+
+        let conn = self.read_conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT message_id, references_json, thread_id
+             FROM indexed_documents
+             WHERE message_id = ?1 OR message_id = ?2
+             LIMIT 1",
+        )?;
+        let mut rows = stmt.query(params![angle, plain])?;
+        if let Some(row) = rows.next()? {
+            let mid: Option<String> = row.get(0)?;
+            let refs_raw: Option<String> = row.get(1)?;
+            let tid: Option<String> = row.get(2)?;
+            let refs: Vec<String> = refs_raw
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default();
+            if let (Some(m), Some(t)) = (mid, tid) {
+                return Ok(Some((m, refs, t)));
+            }
+        }
+        Ok(None)
     }
 }

@@ -10,8 +10,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use lauda_types::{
-    ComposeForm, ContactInfo, CreateServiceTokenRequest, CreatedServiceTokenResponse, LoginRequest,
-    MailboxInfo, Message, MessageEnvelope, ServiceTokenInfo, ServiceTokenScope, TokenResponse,
+    ComposeForm, ComposeResponse, ContactInfo, CreateServiceTokenRequest,
+    CreatedServiceTokenResponse, LoginRequest, MailboxInfo, Message, MessageEnvelope,
+    ServiceTokenInfo, ServiceTokenScope, ThreadDetail, ThreadSummary, TokenResponse,
 };
 use serde::Deserialize;
 use tokio_stream::StreamExt;
@@ -525,9 +526,9 @@ async fn compose_handler(
     State(state): State<AppState>,
     auth: AuthUser,
     Json(form): Json<ComposeForm>,
-) -> Result<StatusCode, (StatusCode, String)> {
+) -> Result<(StatusCode, Json<ComposeResponse>), (StatusCode, String)> {
     auth.require_scope(ServiceTokenScope::Send)?;
-    state
+    let resp = state
         .backend
         .send_message(&auth.username, &form)
         .await
@@ -535,7 +536,39 @@ async fn compose_handler(
     let _ = state
         .events_tx
         .send("{\"event\":\"sent\",\"box\":\"Sent\"}".to_string());
-    Ok(StatusCode::CREATED)
+    Ok((StatusCode::CREATED, Json(resp)))
+}
+
+async fn list_threads_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Query(query): Query<MessagesQuery>,
+) -> Result<Json<Vec<ThreadSummary>>, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Read)?;
+    let mailbox = query.r#box.as_deref().unwrap_or("INBOX");
+    let threads = state
+        .backend
+        .list_threads(&auth.username, mailbox, query.limit, query.offset)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(threads))
+}
+
+async fn get_thread_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(thread_id): Path<String>,
+) -> Result<Json<ThreadDetail>, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Read)?;
+    let detail = state
+        .backend
+        .get_thread(&auth.username, &thread_id)
+        .await
+        .map_err(|e| match e {
+            BackendError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
+            other => (StatusCode::INTERNAL_SERVER_ERROR, other.to_string()),
+        })?;
+    Ok(Json(detail))
 }
 
 #[derive(Debug, Deserialize)]
@@ -868,6 +901,8 @@ fn build_router(state: AppState) -> Router {
             get(get_index_slice_handler),
         )
         .route("/messages", get(list_messages_handler))
+        .route("/threads", get(list_threads_handler))
+        .route("/threads/{thread_id}", get(get_thread_handler))
         .route("/messages/search", get(search_messages_handler))
         .route(
             "/messages/{uid}",

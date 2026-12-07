@@ -163,6 +163,7 @@ async fn resolve_embedding_provider_discovers_1024d_and_triggers_purge_on_384d_i
             is_read: false,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some("Corpo de teste".to_string()),
         txt_original: None,

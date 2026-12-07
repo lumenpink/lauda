@@ -12,6 +12,7 @@ fn make_env(uid: u32, subject: &str) -> MessageEnvelope {
         is_read: true,
         is_flagged: false,
         crypto_meta: None,
+        ..Default::default()
     }
 }
 

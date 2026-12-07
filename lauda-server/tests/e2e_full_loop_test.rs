@@ -104,6 +104,7 @@ Content-Type: text/html; charset=utf-8\r\n\
                 is_read: false,
                 is_flagged: false,
                 crypto_meta: None,
+                ..Default::default()
             },
             attachments: Vec::new(),
             txt_auto: Some(txt_auto.clone()),
@@ -178,6 +179,7 @@ Content-Type: text/html; charset=utf-8\r\n\
         subject: "Re: Comunicado com Tracker e XSS".to_string(),
         body: "Recebido e visualizado com sucesso no modo txt auto seguro.".to_string(),
         attachments: vec![],
+        ..Default::default()
     };
 
     let compose_req = Request::builder()

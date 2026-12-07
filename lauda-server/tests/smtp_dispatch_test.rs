@@ -185,6 +185,7 @@ async fn test_send_message_cleans_sent_file_on_dispatch_failure() {
         subject: "Falha intencional".to_string(),
         body: "Teste de limpeza".to_string(),
         attachments: vec![],
+        ..Default::default()
     };
 
     let result = backend.send_message("lumen", &form).await;

@@ -47,6 +47,7 @@ fn setup_backend() -> Arc<InMemoryMailBackend> {
                 is_read: false,
                 is_flagged: false,
                 crypto_meta: None,
+                ..Default::default()
             },
             attachments: Vec::new(),
             txt_auto: Some("Corpo secreto do email.".to_string()),
@@ -151,6 +152,7 @@ async fn test_service_token_lifecycle_scopes_and_audit() {
         subject: "Assunto Teste".to_string(),
         body: "Corpo confidencial".to_string(),
         attachments: Vec::new(),
+        ..Default::default()
     };
     let compose_read_req = Request::builder()
         .method("POST")

@@ -64,6 +64,7 @@ async fn test_full_integrated_mail_chain_with_in_memory_backend() {
             is_read: false,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         attachments: Vec::new(),
         txt_auto: Some(
@@ -180,6 +181,7 @@ async fn test_full_integrated_mail_chain_with_in_memory_backend() {
         subject: "Re: Relatorio Financeiro e Comunicado".to_string(),
         body: "Confirmado recebimento via Lauda smolclient.".to_string(),
         attachments: vec![],
+        ..Default::default()
     };
     client
         .send_message(&token, &compose)
@@ -270,6 +272,7 @@ Content-Type: text/html; charset=utf-8\r\n\
                 is_read: false,
                 is_flagged: true,
                 crypto_meta: None,
+                ..Default::default()
             },
             attachments: Vec::new(),
             txt_auto: Some(txt_auto.clone()),

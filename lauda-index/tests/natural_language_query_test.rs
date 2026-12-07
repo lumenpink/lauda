@@ -49,6 +49,7 @@ fn test_conceptual_semantic_search_without_exact_keywords() {
             is_read: true,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some("Prezado paciente, segue em anexo o laudo de seu hemograma completo e contagem de plaquetas.".to_string()),
         txt_original: None,
@@ -68,6 +69,7 @@ fn test_conceptual_semantic_search_without_exact_keywords() {
             is_read: false,
             is_flagged: true,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some("Venha comemorar comigo meus 30 anos! Teremos bolo, música e churrasco a partir das 19h.".to_string()),
         txt_original: None,
@@ -87,6 +89,7 @@ fn test_conceptual_semantic_search_without_exact_keywords() {
             is_read: true,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some("Estão abertas as inscrições para o programa de mestrado acadêmico e especialização em computação.".to_string()),
         txt_original: None,

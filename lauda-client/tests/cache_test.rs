@@ -55,6 +55,7 @@ fn test_cache_atomic_envelopes_roundtrip() {
             cc: None,
             has_attachments: false,
             crypto_meta: None,
+            ..Default::default()
         },
         MessageEnvelope {
             uid: 102,
@@ -66,6 +67,7 @@ fn test_cache_atomic_envelopes_roundtrip() {
             cc: Some("equipe@example.com".to_string()),
             has_attachments: true,
             crypto_meta: None,
+            ..Default::default()
         },
     ];
 
@@ -101,6 +103,7 @@ fn test_cache_atomic_message_roundtrip() {
             cc: None,
             has_attachments: false,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some("Corpo formatado em Markdown".to_string()),
         txt_original: Some("Corpo cru em texto".to_string()),
@@ -138,6 +141,7 @@ fn test_cache_purge_90_day_retention() {
             cc: None,
             has_attachments: false,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some("Conteúdo recente".to_string()),
         txt_original: None,
@@ -156,6 +160,7 @@ fn test_cache_purge_90_day_retention() {
             cc: None,
             has_attachments: false,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some("Conteúdo antigo que deve ser purgado".to_string()),
         txt_original: None,

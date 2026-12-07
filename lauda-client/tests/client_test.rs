@@ -123,6 +123,7 @@ async fn test_in_memory_api_client() {
                 is_read: false,
                 is_flagged: false,
                 crypto_meta: None,
+                ..Default::default()
             },
             attachments: Vec::new(),
             txt_auto: Some("# Teste".to_string()),
@@ -153,6 +154,7 @@ async fn test_in_memory_api_client() {
                 subject: "Envio".to_string(),
                 body: "Corpo".to_string(),
                 attachments: vec![],
+                ..Default::default()
             },
         )
         .await;
@@ -189,6 +191,7 @@ async fn test_in_memory_api_client() {
                 is_read: false,
                 is_flagged: false,
                 crypto_meta: None,
+                ..Default::default()
             },
             attachments: vec![lauda_types::AttachmentMeta {
                 id: 0,
@@ -404,6 +407,7 @@ async fn test_client_offline_index_slice_and_bm25_search() {
             is_read: true,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         attachments: vec![],
         txt_auto: Some("Depósito PIX efetuado com sucesso.".to_string()),

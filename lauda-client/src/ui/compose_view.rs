@@ -91,6 +91,7 @@ pub fn ComposeView(
                 subject,
                 body,
                 attachments,
+                ..Default::default()
             };
 
             // Enfileirar optimistamente na Outbox local

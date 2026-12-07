@@ -136,6 +136,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     is_read: false,
                     is_flagged: false,
                     crypto_meta: None,
+                    ..Default::default()
                 },
                 attachments: Vec::new(),
                 txt_auto: Some("# Bem-vindo ao Lauda Smolclient\n\nEste é o cliente de e-mail minimalista em texto puro com suporte a Dioxus 0.7 e Rust 2024.\n\n- Visualização limpa\n- Sem JavaScript em execução\n- Alta eficiência energética".to_string()),
@@ -157,6 +158,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     is_read: true,
                     is_flagged: false,
                     crypto_meta: None,
+                    ..Default::default()
                 },
                 attachments: Vec::new(),
                 txt_auto: Some("## Relatório de Segurança\n\nChaves Autocrypt verificadas com sucesso para lumen@2lp.in.".to_string()),

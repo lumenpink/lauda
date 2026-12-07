@@ -46,6 +46,7 @@ fn test_sqlite_index_store_sync_status_calculation() {
             is_read: true,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         attachments: vec![],
         txt_auto: Some("Boleto para pagamento da fatura de energia elétrica.".to_string()),
@@ -64,6 +65,7 @@ fn test_sqlite_index_store_sync_status_calculation() {
             is_read: false,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         attachments: vec![],
         txt_auto: Some("Extrato consolidado mensal da conta corrente.".to_string()),
@@ -125,6 +127,7 @@ fn test_sqlite_index_store_direct_bm25_search() {
             is_read: true,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         attachments: vec![],
         txt_auto: Some(
@@ -145,6 +148,7 @@ fn test_sqlite_index_store_direct_bm25_search() {
             is_read: true,
             is_flagged: true,
             crypto_meta: None,
+            ..Default::default()
         },
         attachments: vec![],
         txt_auto: Some(
@@ -166,6 +170,7 @@ fn test_sqlite_index_store_direct_bm25_search() {
             is_read: false,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         attachments: vec![],
         txt_auto: Some("Principais noticias de tecnologia e seguranca da semana.".to_string()),
@@ -235,6 +240,7 @@ async fn test_search_api_returns_sync_status_headers_and_payload() {
                 is_read: true,
                 is_flagged: false,
                 crypto_meta: None,
+                ..Default::default()
             },
             attachments: vec![],
             txt_auto: Some("Alerta de login detectado a partir de novo IP.".to_string()),
@@ -327,6 +333,7 @@ fn test_mutation_resilience_sync_and_bm25_bounds() {
             is_read: true,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         attachments: vec![],
         txt_auto: Some("O contrato de prestacao de servicos foi devidamente renovado.".to_string()),
@@ -345,6 +352,7 @@ fn test_mutation_resilience_sync_and_bm25_bounds() {
             is_read: true,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         attachments: vec![],
         txt_auto: Some("Novo contrato assinado. Detalhes do contrato anexados.".to_string()),

@@ -39,6 +39,7 @@ fn setup_test_backend() -> Arc<InMemoryMailBackend> {
                 is_read: false,
                 is_flagged: false,
                 crypto_meta: None,
+                ..Default::default()
             },
             attachments: Vec::new(),
             txt_auto: Some("Conteúdo de teste".to_string()),

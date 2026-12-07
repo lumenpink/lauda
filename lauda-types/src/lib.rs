@@ -27,11 +27,12 @@ pub use calendar::{
     RsvpStatus, Weekday, format_event_datetime_chip, format_intent_date_chip,
     format_intent_datetime_chip, format_intent_time_chip, generate_itip_payload,
 };
-pub use compose::{AttachmentUpload, ComposeForm};
+pub use compose::{AttachmentUpload, ComposeForm, ComposeResponse};
 pub use contact::{ContactEntry, ContactInfo, ContactSyncRequest, ContactSyncResponse};
 pub use mailbox::MailboxInfo;
 pub use message::{
-    AttachmentMeta, MailboxSyncStatus, Message, MessageEnvelope, SearchResult, ViewMode,
+    AttachmentMeta, MailboxSyncStatus, Message, MessageEnvelope, SearchResult, ThreadDetail,
+    ThreadMessageItem, ThreadSummary, ViewMode,
 };
 pub use phone::{NormalizedPhone, PhoneError, PhoneKind, PhoneNormalizer};
 pub use sieve::{

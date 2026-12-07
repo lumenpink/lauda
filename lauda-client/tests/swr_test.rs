@@ -22,6 +22,7 @@ async fn test_swr_and_offline_sync_reconciliation() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
     cache
         .save_envelopes("INBOX", std::slice::from_ref(&initial_env))
@@ -51,6 +52,7 @@ async fn test_swr_and_offline_sync_reconciliation() {
         subject: "Assunto Outbox".to_string(),
         body: "Texto outbox".to_string(),
         attachments: vec![],
+        ..Default::default()
     };
     let _out_item = outbox.enqueue(form.clone(), 1002).expect("enqueue outbox");
     assert_eq!(outbox.pending_count().unwrap(), 1);

@@ -187,6 +187,7 @@ async fn test_hermetic_maildir_lifecycle() {
         subject: "Resposta de Teste".to_string(),
         body: "Texto enviado.".to_string(),
         attachments: vec![],
+        ..Default::default()
     };
     backend.send_message("testuser", &compose).await.unwrap();
     let sent_msgs = backend
@@ -332,6 +333,7 @@ SGVsbG8gTGF1ZGEh\n\
             content_type: "application/pdf".to_string(),
             data_base64: "SGVsbG8gTGF1ZGEh".to_string(),
         }],
+        ..Default::default()
     };
     backend
         .send_message("testuser", &compose_with_att)

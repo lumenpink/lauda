@@ -13,6 +13,7 @@ fn create_sample_envelopes() -> Vec<MessageEnvelope> {
             is_read: false,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
         MessageEnvelope {
             uid: 102,
@@ -24,6 +25,7 @@ fn create_sample_envelopes() -> Vec<MessageEnvelope> {
             is_read: true,
             is_flagged: true,
             crypto_meta: None,
+            ..Default::default()
         },
         MessageEnvelope {
             uid: 103,
@@ -35,6 +37,7 @@ fn create_sample_envelopes() -> Vec<MessageEnvelope> {
             is_read: true,
             is_flagged: false,
             crypto_meta: None,
+            ..Default::default()
         },
     ]
 }

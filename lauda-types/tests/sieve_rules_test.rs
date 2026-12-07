@@ -75,6 +75,7 @@ fn test_predict_rule_from_envelope_with_prefix_subject() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
 
     let predicted = predict_rule_from_envelope(&env);
@@ -106,6 +107,7 @@ fn test_predict_rule_from_envelope_sender_fallback() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
 
     let predicted = predict_rule_from_envelope(&env);

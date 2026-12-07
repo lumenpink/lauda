@@ -281,6 +281,7 @@ pub fn InboxView(
                                     is_read: doc.is_read,
                                     is_flagged: doc.is_flagged,
                                     crypto_meta: None,
+                                    ..Default::default()
                                 })
                             })
                             .collect()

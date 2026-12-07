@@ -20,6 +20,7 @@ fn test_envelope_and_message_crypto_metadata() {
         cc: None,
         has_attachments: false,
         crypto_meta: Some(crypto.clone()),
+        ..Default::default()
     };
 
     let msg = Message {

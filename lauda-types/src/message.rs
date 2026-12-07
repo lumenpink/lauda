@@ -70,6 +70,15 @@ pub struct MessageEnvelope {
     /// Metadados de segurança criptográfica (PGP / Ishcondidim).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crypto_meta: Option<CryptoMeta>,
+    /// Identificador estável da thread (SHA-256 do Message-ID raiz normalizado).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    /// Cabeçalho Message-ID original da mensagem.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    /// Cabeçalho In-Reply-To quando a mensagem for uma resposta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_reply_to: Option<String>,
 }
 
 /// Status da assinatura digital OpenPGP.
@@ -342,6 +351,34 @@ impl MailboxSyncStatus {
             remaining_count,
         }
     }
+}
+
+/// Metadados resumidos de uma conversa agrupada por thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ThreadSummary {
+    pub thread_id: String,
+    pub subject: String,
+    pub participants: Vec<String>,
+    pub count: usize,
+    pub unread_count: usize,
+    pub last_date: String,
+    pub last_uid: u32,
+}
+
+/// Mensagem pertencente a uma thread, acompanhada da caixa em que está armazenada.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ThreadMessageItem {
+    pub mailbox: String,
+    #[serde(flatten)]
+    pub message: Message,
+}
+
+/// Visão detalhada de uma thread em ordem cronológica.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ThreadDetail {
+    pub thread_id: String,
+    pub subject: String,
+    pub messages: Vec<ThreadMessageItem>,
 }
 
 /// Resultado estruturado de busca de mensagens com transparência de sincronização.

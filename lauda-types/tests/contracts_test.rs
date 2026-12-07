@@ -50,6 +50,7 @@ fn test_message_envelope_roundtrip() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
     let json = serde_json::to_string(&envelope).unwrap();
     let decoded: MessageEnvelope = serde_json::from_str(&json).unwrap();
@@ -69,6 +70,7 @@ fn test_message_with_optional_bodies() {
             cc: Some("equipe@2lp.in".to_string()),
             has_attachments: false,
             crypto_meta: None,
+            ..Default::default()
         },
         txt_auto: Some("# Titulo\nTexto limpo.".to_string()),
         txt_original: Some("Titulo\nTexto limpo.".to_string()),
@@ -99,6 +101,7 @@ fn test_compose_form_roundtrip() {
             content_type: "text/plain".to_string(),
             data_base64: "aGVsbG8=".to_string(),
         }],
+        ..Default::default()
     };
     let json = serde_json::to_string(&form).unwrap();
     let decoded: ComposeForm = serde_json::from_str(&json).unwrap();
@@ -115,6 +118,7 @@ fn test_compose_form_with_bcc_roundtrip_and_backward_compatibility() {
         subject: "Nova Mensagem com CCO".to_string(),
         body: "Texto com copia oculta.".to_string(),
         attachments: vec![],
+        ..Default::default()
     };
     let json = serde_json::to_string(&form).unwrap();
     assert!(json.contains("\"bcc\":\"copia_oculta@exemplo.org\""));

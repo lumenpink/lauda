@@ -80,6 +80,7 @@ async fn test_send_message_delivers_to_ephemeral_mock_smtp() {
         subject: "Teste Ephemeral SMTP".to_string(),
         body: "Corpo do e-mail entregue com sucesso.".to_string(),
         attachments: vec![],
+        ..Default::default()
     };
 
     let result = backend.send_message("testuser", &form).await;
@@ -112,6 +113,7 @@ async fn test_send_message_with_cc_and_attachments_to_ephemeral_mock_smtp() {
             content_type: "text/plain".to_string(),
             data_base64: "SGVsbG8gTGF1ZGEh".to_string(),
         }],
+        ..Default::default()
     };
 
     let result = backend.send_message("testuser", &form).await;
@@ -140,6 +142,7 @@ async fn test_message_id_domain_isolation() {
         subject: "Checagem de Message-ID".to_string(),
         body: "Verificando se o domínio não vaza".to_string(),
         attachments: vec![],
+        ..Default::default()
     };
 
     backend.send_message("testuser", &form).await.unwrap();
@@ -181,6 +184,7 @@ async fn test_send_message_with_bcc_dispatches_to_smtp() {
         subject: "Teste com BCC".to_string(),
         body: "Mensagem contendo cópia oculta".to_string(),
         attachments: vec![],
+        ..Default::default()
     };
 
     let result = backend.send_message("testuser", &form).await;

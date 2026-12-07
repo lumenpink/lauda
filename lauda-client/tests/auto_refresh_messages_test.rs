@@ -12,6 +12,7 @@ fn make_envelope(uid: u32, is_read: bool, subject: &str) -> MessageEnvelope {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     }
 }
 

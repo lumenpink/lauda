@@ -63,6 +63,7 @@ fn test_detect_new_unread_messages() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
 
     let env_cached2 = MessageEnvelope {
@@ -75,6 +76,7 @@ fn test_detect_new_unread_messages() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
 
     let env_new_read = MessageEnvelope {
@@ -87,6 +89,7 @@ fn test_detect_new_unread_messages() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
 
     let env_new_unread = MessageEnvelope {
@@ -99,6 +102,7 @@ fn test_detect_new_unread_messages() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
 
     let cached = vec![env_cached.clone(), env_cached2.clone()];
@@ -142,6 +146,7 @@ async fn test_sync_all_cycle_triad_mail_contacts_calendar() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
     let msg_recent = Message {
         envelope: env_recent.clone(),
@@ -164,6 +169,7 @@ async fn test_sync_all_cycle_triad_mail_contacts_calendar() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
     let msg_expired = Message {
         envelope: env_expired.clone(),
@@ -376,6 +382,7 @@ fn test_detect_new_unread_messages_strict_invariants() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
 
     let env_cached_unread = MessageEnvelope {
@@ -388,6 +395,7 @@ fn test_detect_new_unread_messages_strict_invariants() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
 
     let env_new_read = MessageEnvelope {
@@ -400,6 +408,7 @@ fn test_detect_new_unread_messages_strict_invariants() {
         cc: None,
         has_attachments: false,
         crypto_meta: None,
+        ..Default::default()
     };
 
     let cached = vec![env_cached_read, env_cached_unread.clone()];
@@ -436,6 +445,7 @@ async fn test_sync_all_cycle_limits_envelope_fetch_window_for_responsiveness() {
                     cc: None,
                     has_attachments: false,
                     crypto_meta: None,
+                    ..Default::default()
                 },
                 txt_auto: Some("Corpo".to_string()),
                 txt_original: Some("Corpo".to_string()),
