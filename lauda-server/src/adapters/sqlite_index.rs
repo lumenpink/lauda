@@ -253,7 +253,8 @@ impl SqliteIndexStore {
              );
 
              CREATE INDEX IF NOT EXISTS idx_inverted_term_box ON inverted_index(term, mailbox);
-             CREATE INDEX IF NOT EXISTS idx_inverted_bm25_covering ON inverted_index(term, mailbox, tf, uid);",
+             CREATE INDEX IF NOT EXISTS idx_inverted_bm25_covering ON inverted_index(term, mailbox, tf, uid);
+             CREATE INDEX IF NOT EXISTS idx_inverted_box_uid ON inverted_index(mailbox, uid);",
         )?;
 
         for alter_sql in [
@@ -340,7 +341,8 @@ impl SqliteIndexStore {
     }
 
     /// Remove documentos indexados cuja dimensão vetorial divirja de `expected_dim`,
-    /// limpando os índices `FlatVectorIndex` incompatíveis em RAM para reindexação automática.
+    /// lendo apenas os 4 bytes de cabeçalho mágico no SQLite (sem carregar blobs inteiros)
+    /// e usando `idx_inverted_box_uid` para evitar full table scan em `inverted_index`.
     pub fn purge_mismatched_dimensions(
         &self,
         expected_dim: usize,
@@ -349,24 +351,29 @@ impl SqliteIndexStore {
         {
             let conn = self.write_conn.lock().unwrap();
             let mut stmt = conn.prepare(
-                "SELECT mailbox, uid, embeddings_blob FROM indexed_documents WHERE embeddings_blob IS NOT NULL",
+                "SELECT mailbox, uid, SUBSTR(embeddings_blob, 1, 4)
+                 FROM indexed_documents
+                 WHERE embeddings_blob IS NOT NULL AND LENGTH(embeddings_blob) > 0",
             )?;
             let rows = stmt.query_map([], |row| {
                 let mailbox: String = row.get(0)?;
                 let uid: u32 = row.get(1)?;
-                let blob: Vec<u8> = row.get(2)?;
-                Ok((mailbox, uid, blob))
+                let header: Vec<u8> = row.get(2)?;
+                Ok((mailbox, uid, header))
             })?;
 
             for r in rows.flatten() {
-                let (mailbox, uid, blob) = r;
-                if blob.is_empty() {
+                let (mailbox, uid, header) = r;
+                if header.is_empty() {
                     continue;
                 }
-                let segments = decode_segment_embeddings(&blob);
-                if let Some(rep_vec) = extract_representative_vector(&segments)
-                    && rep_vec.len() != expected_dim
-                {
+                let dim = if header.len() >= 4 && header[0] == b'V' && header[1] == b'2' {
+                    u16::from_le_bytes([header[2], header[3]]) as usize
+                } else {
+                    // Formato legado V1 (384 dimensões fixas sem cabeçalho)
+                    384
+                };
+                if dim != expected_dim {
                     to_purge.push((mailbox, uid));
                 }
             }
