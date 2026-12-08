@@ -28,6 +28,8 @@ pub struct MaildirBackend {
     indexing_active: Arc<AtomicBool>,
     watcher_active: Arc<AtomicBool>,
     sent_drafts: RwLock<HashSet<String>>,
+    reconcile_lock: Arc<tokio::sync::Mutex<()>>,
+    cached_provider: Arc<tokio::sync::Mutex<Option<Arc<lauda_index::DynamicEmbeddingProvider>>>>,
 }
 
 /// Informações em cache de um arquivo de mensagem individual no Maildir.
@@ -283,6 +285,8 @@ impl MaildirBackend {
             indexing_active: Arc::new(AtomicBool::new(false)),
             watcher_active: Arc::new(AtomicBool::new(false)),
             sent_drafts: RwLock::new(HashSet::new()),
+            reconcile_lock: Arc::new(tokio::sync::Mutex::new(())),
+            cached_provider: Arc::new(tokio::sync::Mutex::new(None)),
         }
     }
 
@@ -304,6 +308,8 @@ impl MaildirBackend {
             indexing_active: Arc::new(AtomicBool::new(false)),
             watcher_active: Arc::new(AtomicBool::new(false)),
             sent_drafts: RwLock::new(HashSet::new()),
+            reconcile_lock: Arc::new(tokio::sync::Mutex::new(())),
+            cached_provider: Arc::new(tokio::sync::Mutex::new(None)),
         }
     }
 
@@ -371,7 +377,7 @@ impl MaildirBackend {
                         let active_uids: HashSet<u32> = uid_to_prefix.keys().copied().collect();
 
                         if let Some(ref store) = self.sqlite_index {
-                            Self::reconcile_and_index_mailbox(
+                            self.reconcile_and_index_mailbox(
                                 store,
                                 mailbox,
                                 &dir,
@@ -386,6 +392,23 @@ impl MaildirBackend {
                 tokio::time::sleep(interval).await;
             }
         });
+    }
+
+    /// Filtra eventos do `notify` para ignorar bancos SQLite (`.lauda_index.db*`, `.lauda_tokens.db*`),
+    /// metadados do Dovecot (`dovecot*`) e pasta `tmp/`, aceitando apenas arquivos reais em `cur/` ou `new/`.
+    pub fn is_relevant_maildir_event_path(path: &Path) -> bool {
+        let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
+            return false;
+        };
+        if fname.starts_with('.') || fname.starts_with("dovecot") {
+            return false;
+        }
+        matches!(
+            path.parent()
+                .and_then(|p| p.file_name())
+                .and_then(|s| s.to_str()),
+            Some("cur" | "new")
+        )
     }
 
     /// Inicia o monitoramento em nível de kernel (inotify via notify) nas pastas Maildir,
@@ -442,9 +465,16 @@ impl MaildirBackend {
                             Some(ev) => {
                                 use notify::EventKind;
                                 match ev.kind {
-                                    EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_) => {
+                                    EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
+                                        if ev
+                                            .paths
+                                            .iter()
+                                            .any(|p| Self::is_relevant_maildir_event_path(p)) =>
+                                    {
                                         pending_event = true;
-                                        debounce_timer.as_mut().reset(tokio::time::Instant::now() + Duration::from_millis(300));
+                                        debounce_timer.as_mut().reset(
+                                            tokio::time::Instant::now() + Duration::from_millis(300),
+                                        );
                                     }
                                     _ => {}
                                 }
@@ -461,7 +491,7 @@ impl MaildirBackend {
                                 let (_, uid_to_prefix) = self.load_uid_maps(&dir);
                                 let active_uids: HashSet<u32> = uid_to_prefix.keys().copied().collect();
                                 if let Some(ref store) = self.sqlite_index {
-                                    Self::reconcile_and_index_mailbox(
+                                    self.reconcile_and_index_mailbox(
                                         store,
                                         mailbox,
                                         &dir,
@@ -986,16 +1016,33 @@ impl MaildirBackend {
         Self::parse_rfc5322_into_message(uid, is_read, is_flagged, &bytes)
     }
 
+    async fn get_or_init_provider(
+        &self,
+    ) -> Result<Arc<lauda_index::DynamicEmbeddingProvider>, String> {
+        let mut guard = self.cached_provider.lock().await;
+        if let Some(ref p) = *guard {
+            return Ok(p.clone());
+        }
+        let provider = Arc::new(crate::adapters::embedding_provider::resolve_embedding_provider()?);
+        *guard = Some(provider.clone());
+        Ok(provider)
+    }
+
     /// Reconcilia exclusões e indexa mensagens pendentes usando estritamente o provedor neural.
     /// Em falha do provedor, mantém os UIDs pendentes sem gravar vetores sintéticos/nulos.
     async fn reconcile_and_index_mailbox(
+        &self,
         store: &SqliteIndexStore,
         mailbox: &str,
         dir: &Path,
         active_uids: &HashSet<u32>,
         sleep_between_chunks: bool,
     ) {
-        let Ok(reconcile) = store.reconcile_mailbox(mailbox, active_uids) else {
+        let Ok(_reconcile_guard) = self.reconcile_lock.try_lock() else {
+            return;
+        };
+
+        let Ok(mut reconcile) = store.reconcile_mailbox(mailbox, active_uids) else {
             return;
         };
 
@@ -1007,7 +1054,7 @@ impl MaildirBackend {
             return;
         }
 
-        let provider = match crate::adapters::embedding_provider::resolve_embedding_provider() {
+        let provider = match self.get_or_init_provider().await {
             Ok(p) => p,
             Err(err) => {
                 tracing::error!(
@@ -1020,11 +1067,21 @@ impl MaildirBackend {
             }
         };
 
+        // Prioriza os UIDs mais recentes e limita o lote por ciclo para evitar picos de CPU/RAM
+        reconcile.to_index.sort_unstable_by(|a, b| b.cmp(a));
+        let batch_limit: usize = std::env::var("LAUDA_INDEX_BATCH_LIMIT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(200);
+        reconcile.to_index.truncate(batch_limit);
+
         for chunk in reconcile.to_index.chunks(25) {
             for &uid in chunk {
                 if let Some(msg) = Self::read_message_static(dir, uid) {
                     let mut temp_index = lauda_index::MessageIndex::new();
-                    match temp_index.index_message_semantic_strict(mailbox, &msg, &provider) {
+                    match temp_index.index_message_semantic_strict(mailbox, &msg, provider.as_ref())
+                    {
                         Ok(()) => {
                             if let Some(doc) = temp_index.documents().get(&uid) {
                                 let _ = store.save_document(mailbox, doc, 0);
@@ -1049,6 +1106,7 @@ impl MaildirBackend {
                         }
                     }
                 }
+                tokio::task::yield_now().await;
             }
             if sleep_between_chunks {
                 tokio::time::sleep(Duration::from_millis(15)).await;

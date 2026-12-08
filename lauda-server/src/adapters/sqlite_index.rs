@@ -137,12 +137,15 @@ pub fn extract_representative_vector(embeddings: &[(SegmentKind, Vec<f32>)]) -> 
     Some(pooled)
 }
 
+const DEFAULT_MAX_RAM_VECTORS_PER_BOX: usize = 10_000;
+
 /// Adaptador de persistência SQLite para o índice híbrido (BM25 + Vetores Urupema com FlatVectorIndex em RAM).
 #[derive(Clone)]
 pub struct SqliteIndexStore {
     write_conn: Arc<Mutex<Connection>>,
     read_conn: Arc<Mutex<Connection>>,
     vector_indexes: Arc<RwLock<HashMap<String, FlatVectorIndex>>>,
+    max_ram_vectors_per_box: usize,
 }
 
 impl SqliteIndexStore {
@@ -150,6 +153,19 @@ impl SqliteIndexStore {
     /// Utiliza conexões dedicadas e isoladas para escrita e leitura sob modo WAL,
     /// garantindo que o indexador contínuo em background nunca bloqueie as buscas HTTP.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, rusqlite::Error> {
+        let max_vectors = std::env::var("LAUDA_MAX_RAM_VECTORS_PER_BOX")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(DEFAULT_MAX_RAM_VECTORS_PER_BOX);
+        Self::open_with_max_vectors(path, max_vectors)
+    }
+
+    /// Abre o banco limitando quantos vetores mais recentes por caixa ficam em RAM no `FlatVectorIndex`.
+    pub fn open_with_max_vectors(
+        path: impl AsRef<Path>,
+        max_ram_vectors_per_box: usize,
+    ) -> Result<Self, rusqlite::Error> {
         let path_ref = path.as_ref();
         let write_conn = Connection::open(path_ref)?;
         write_conn.execute_batch(
@@ -157,8 +173,8 @@ impl SqliteIndexStore {
              PRAGMA synchronous = NORMAL;
              PRAGMA foreign_keys = ON;
              PRAGMA busy_timeout = 5000;
-             PRAGMA mmap_size = 268435456;
-             PRAGMA cache_size = -64000;",
+             PRAGMA mmap_size = 67108864;
+             PRAGMA cache_size = -16000;",
         )?;
 
         let write_conn = Arc::new(Mutex::new(write_conn));
@@ -171,16 +187,39 @@ impl SqliteIndexStore {
         read_conn.execute_batch(
             "PRAGMA busy_timeout = 5000;
              PRAGMA query_only = ON;
-             PRAGMA mmap_size = 268435456;
-             PRAGMA cache_size = -64000;",
+             PRAGMA mmap_size = 67108864;
+             PRAGMA cache_size = -16000;",
         )?;
-        Self::preload_vector_indexes(&read_conn, &vector_indexes);
+        Self::preload_vector_indexes(&read_conn, &vector_indexes, max_ram_vectors_per_box);
 
         Ok(Self {
             write_conn,
             read_conn: Arc::new(Mutex::new(read_conn)),
             vector_indexes,
+            max_ram_vectors_per_box,
         })
+    }
+
+    /// Retorna a quantidade de vetores carregados em RAM para uma caixa.
+    pub fn vector_index_len(&self, mailbox: &str) -> usize {
+        self.vector_indexes
+            .read()
+            .unwrap()
+            .get(mailbox)
+            .map(|idx| idx.len())
+            .unwrap_or(0)
+    }
+
+    /// Retorna o total de documentos indexados no SQLite para uma caixa.
+    pub fn indexed_count(&self, mailbox: &str) -> usize {
+        let conn = self.read_conn.lock().unwrap();
+        conn.query_row(
+            "SELECT count(*) FROM indexed_documents WHERE mailbox = ?1",
+            params![mailbox],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_or(0)
+        .max(0) as usize
     }
 
     /// Inicializa as tabelas no modo WAL para alto desempenho e concorrência na conexão de escrita.
@@ -233,45 +272,60 @@ impl SqliteIndexStore {
         Ok(())
     }
 
-    /// Carrega previamente todos os vetores indexados em lote para a matriz contígua em RAM.
+    /// Carrega previamente até `max_per_box` vetores mais recentes por caixa para o `FlatVectorIndex` em RAM.
     fn preload_vector_indexes(
         conn: &Connection,
         vector_indexes: &Arc<RwLock<HashMap<String, FlatVectorIndex>>>,
+        max_per_box: usize,
     ) {
-        let mut stmt = match conn.prepare(
-            "SELECT mailbox, uid, embeddings_blob FROM indexed_documents WHERE embeddings_blob IS NOT NULL",
-        ) {
-            Ok(s) => s,
-            Err(_) => return,
-        };
-
-        let rows = match stmt.query_map([], |row| {
-            let mailbox: String = row.get(0)?;
-            let uid: u32 = row.get(1)?;
-            let blob: Vec<u8> = row.get(2)?;
-            Ok((mailbox, uid, blob))
-        }) {
-            Ok(r) => r,
-            Err(_) => return,
+        let mailboxes: Vec<String> = {
+            let mut stmt = match conn.prepare("SELECT DISTINCT mailbox FROM indexed_documents") {
+                Ok(s) => s,
+                Err(_) => return,
+            };
+            let rows = match stmt.query_map([], |r| r.get::<_, String>(0)) {
+                Ok(r) => r,
+                Err(_) => return,
+            };
+            rows.flatten().collect()
         };
 
         let mut lock = vector_indexes.write().unwrap();
-        for r in rows.flatten() {
-            let (mailbox, uid, blob) = r;
-            if blob.is_empty() {
-                continue;
-            }
-            let segments = decode_segment_embeddings(&blob);
-            if let Some(rep_vec) = extract_representative_vector(&segments) {
-                let dim = rep_vec.len();
-                if dim > 0 {
-                    let idx = lock
-                        .entry(mailbox)
-                        .or_insert_with(|| FlatVectorIndex::new(dim));
-                    // Garante que vetores de dimensões heterogêneas (ex: transição de modelo 384 -> 768)
-                    // não causem pânico no índice em RAM homogêneo por mailbox
-                    if idx.dim() == dim {
-                        idx.insert(uid, &rep_vec);
+        for mailbox in mailboxes {
+            let mut stmt = match conn.prepare(
+                "SELECT uid, embeddings_blob
+                 FROM indexed_documents
+                 WHERE mailbox = ?1 AND embeddings_blob IS NOT NULL
+                 ORDER BY uid DESC
+                 LIMIT ?2",
+            ) {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+
+            let rows = match stmt.query_map(params![mailbox, max_per_box as i64], |row| {
+                let uid: u32 = row.get(0)?;
+                let blob: Vec<u8> = row.get(1)?;
+                Ok((uid, blob))
+            }) {
+                Ok(r) => r,
+                Err(_) => continue,
+            };
+
+            for (uid, blob) in rows.flatten() {
+                if blob.is_empty() {
+                    continue;
+                }
+                let segments = decode_segment_embeddings(&blob);
+                if let Some(rep_vec) = extract_representative_vector(&segments) {
+                    let dim = rep_vec.len();
+                    if dim > 0 {
+                        let idx = lock
+                            .entry(mailbox.clone())
+                            .or_insert_with(|| FlatVectorIndex::new(dim));
+                        if idx.dim() == dim {
+                            idx.insert(uid, &rep_vec);
+                        }
                     }
                 }
             }
@@ -408,7 +462,9 @@ impl SqliteIndexStore {
                 if idx.dim() != dim {
                     *idx = FlatVectorIndex::new(dim);
                 }
-                idx.insert(doc.uid, &rep_vec);
+                if idx.len() < self.max_ram_vectors_per_box {
+                    idx.insert(doc.uid, &rep_vec);
+                }
             }
         }
 
