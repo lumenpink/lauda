@@ -136,3 +136,31 @@ fn test_sqlite_default_zero_ram_vectors_and_disk_rerank() {
     assert_eq!(results.len(), 2);
     assert_eq!(results[0].uid, 2);
 }
+
+#[test]
+fn test_backfill_threads_skips_full_scan_when_no_null_thread_id() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db_path = tmp.path().join("backfill_skip.db");
+    let store = SqliteIndexStore::open(&db_path).unwrap();
+
+    let doc = IndexedDoc {
+        uid: 1,
+        mailbox: "INBOX".to_string(),
+        sender: "a@2lp.in".to_string(),
+        subject: "Teste".to_string(),
+        date: "2026-12-08T10:00:00Z".to_string(),
+        is_read: false,
+        is_flagged: false,
+        has_attachments: false,
+        subject_terms: HashSet::new(),
+        sender_terms: HashSet::new(),
+        term_frequencies: HashMap::new(),
+        doc_len: 0,
+        segment_embeddings: Vec::new(),
+    };
+    store.save_document("INBOX", &doc, 0).unwrap();
+    // Sem thread_id ainda -> backfill deve atualizar 1 linha
+    assert_eq!(store.backfill_threads().unwrap(), 1);
+    // Segunda chamada com tudo preenchido -> pula imediatamente sem varredura (0)
+    assert_eq!(store.backfill_threads().unwrap(), 0);
+}

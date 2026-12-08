@@ -1195,6 +1195,20 @@ impl SqliteIndexStore {
             compute_thread_id_from_root, normalize_message_id, normalize_subject,
         };
 
+        let has_pending: bool = {
+            let conn = self.read_conn.lock().unwrap();
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM indexed_documents WHERE thread_id IS NULL OR thread_id = '' LIMIT 1)",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|v| v != 0)
+            .unwrap_or(false)
+        };
+        if !has_pending {
+            return Ok(0);
+        }
+
         struct RowMeta {
             mailbox: String,
             uid: u32,
