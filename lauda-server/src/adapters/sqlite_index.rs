@@ -137,9 +137,9 @@ pub fn extract_representative_vector(embeddings: &[(SegmentKind, Vec<f32>)]) -> 
     Some(pooled)
 }
 
-const DEFAULT_MAX_RAM_VECTORS_PER_BOX: usize = 10_000;
+const DEFAULT_MAX_RAM_VECTORS_PER_BOX: usize = 0;
 
-/// Adaptador de persistência SQLite para o índice híbrido (BM25 + Vetores Urupema com FlatVectorIndex em RAM).
+/// Adaptador de persistência SQLite para o índice híbrido (BM25 + Vetores Urupema com reranking sob demanda no SQLite).
 #[derive(Clone)]
 pub struct SqliteIndexStore {
     write_conn: Arc<Mutex<Connection>>,
@@ -149,14 +149,13 @@ pub struct SqliteIndexStore {
 }
 
 impl SqliteIndexStore {
-    /// Abre ou cria o banco SQLite de índice no caminho especificado e carrega os vetores em RAM.
+    /// Abre ou cria o banco SQLite de índice no caminho especificado.
     /// Utiliza conexões dedicadas e isoladas para escrita e leitura sob modo WAL,
     /// garantindo que o indexador contínuo em background nunca bloqueie as buscas HTTP.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, rusqlite::Error> {
         let max_vectors = std::env::var("LAUDA_MAX_RAM_VECTORS_PER_BOX")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
-            .filter(|&v| v > 0)
             .unwrap_or(DEFAULT_MAX_RAM_VECTORS_PER_BOX);
         Self::open_with_max_vectors(path, max_vectors)
     }
@@ -173,8 +172,8 @@ impl SqliteIndexStore {
              PRAGMA synchronous = NORMAL;
              PRAGMA foreign_keys = ON;
              PRAGMA busy_timeout = 5000;
-             PRAGMA mmap_size = 67108864;
-             PRAGMA cache_size = -16000;",
+             PRAGMA mmap_size = 268435456;
+             PRAGMA cache_size = -4000;",
         )?;
 
         let write_conn = Arc::new(Mutex::new(write_conn));
@@ -187,8 +186,8 @@ impl SqliteIndexStore {
         read_conn.execute_batch(
             "PRAGMA busy_timeout = 5000;
              PRAGMA query_only = ON;
-             PRAGMA mmap_size = 67108864;
-             PRAGMA cache_size = -16000;",
+             PRAGMA mmap_size = 0;
+             PRAGMA cache_size = -4000;",
         )?;
         Self::preload_vector_indexes(&read_conn, &vector_indexes, max_ram_vectors_per_box);
 
@@ -278,6 +277,9 @@ impl SqliteIndexStore {
         vector_indexes: &Arc<RwLock<HashMap<String, FlatVectorIndex>>>,
         max_per_box: usize,
     ) {
+        if max_per_box == 0 {
+            return;
+        }
         let mailboxes: Vec<String> = {
             let mut stmt = match conn.prepare("SELECT DISTINCT mailbox FROM indexed_documents") {
                 Ok(s) => s,
@@ -451,8 +453,10 @@ impl SqliteIndexStore {
 
         tx.commit()?;
 
-        // Atualiza o índice vetorial em RAM
-        if let Some(rep_vec) = extract_representative_vector(&doc.segment_embeddings) {
+        // Atualiza o índice vetorial em RAM apenas se houver teto > 0 configurado
+        if self.max_ram_vectors_per_box > 0
+            && let Some(rep_vec) = extract_representative_vector(&doc.segment_embeddings)
+        {
             let dim = rep_vec.len();
             if dim > 0 {
                 let mut indexes = self.vector_indexes.write().unwrap();
@@ -737,6 +741,82 @@ impl SqliteIndexStore {
         Ok(envelopes)
     }
 
+    /// Reranking vetorial sob demanda direto do SQLite (0 MB em RAM), lendo `embeddings_blob`
+    /// apenas dos candidatos BM25 (ou dos 200 UIDs mais recentes quando não há termos léxicos).
+    fn rerank_vectors_from_sqlite(
+        &self,
+        mailbox: &str,
+        candidate_uids: &[u32],
+        query_vec: &[f32],
+        top_k: usize,
+    ) -> Vec<u32> {
+        let conn = self.read_conn.lock().unwrap();
+        let mut scored: Vec<(u32, f32)> = Vec::new();
+
+        if candidate_uids.is_empty() {
+            let Ok(mut stmt) = conn.prepare(
+                "SELECT uid, embeddings_blob
+                 FROM indexed_documents
+                 WHERE mailbox = ?1 AND embeddings_blob IS NOT NULL
+                 ORDER BY uid DESC
+                 LIMIT 200",
+            ) else {
+                return Vec::new();
+            };
+            if let Ok(rows) = stmt.query_map(params![mailbox], |row| {
+                Ok((row.get::<_, u32>(0)?, row.get::<_, Vec<u8>>(1)?))
+            }) {
+                for (uid, blob) in rows.flatten() {
+                    let segments = decode_segment_embeddings(&blob);
+                    if let Some(rep_vec) = extract_representative_vector(&segments)
+                        && rep_vec.len() == query_vec.len()
+                    {
+                        let sim: f32 = rep_vec.iter().zip(query_vec).map(|(a, b)| a * b).sum();
+                        scored.push((uid, sim));
+                    }
+                }
+            }
+        } else {
+            let placeholders = candidate_uids
+                .iter()
+                .enumerate()
+                .map(|(i, _)| format!("?{}", i + 2))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "SELECT uid, embeddings_blob
+                 FROM indexed_documents
+                 WHERE mailbox = ?1 AND uid IN ({}) AND embeddings_blob IS NOT NULL",
+                placeholders
+            );
+            let mut doc_params: Vec<rusqlite::types::Value> =
+                Vec::with_capacity(candidate_uids.len() + 1);
+            doc_params.push(mailbox.to_string().into());
+            for &u in candidate_uids {
+                doc_params.push((u as i64).into());
+            }
+            if let Ok(mut stmt) = conn.prepare(&sql)
+                && let Ok(rows) = stmt
+                    .query_map(rusqlite::params_from_iter(doc_params.iter()), |row| {
+                        Ok((row.get::<_, u32>(0)?, row.get::<_, Vec<u8>>(1)?))
+                    })
+            {
+                for (uid, blob) in rows.flatten() {
+                    let segments = decode_segment_embeddings(&blob);
+                    if let Some(rep_vec) = extract_representative_vector(&segments)
+                        && rep_vec.len() == query_vec.len()
+                    {
+                        let sim: f32 = rep_vec.iter().zip(query_vec).map(|(a, b)| a * b).sum();
+                        scored.push((uid, sim));
+                    }
+                }
+            }
+        }
+
+        scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        scored.into_iter().take(top_k).map(|(u, _)| u).collect()
+    }
+
     /// Executa busca híbrida unificada combinando BM25 textual relacional e proximidade
     /// semântica via FlatVectorIndex em RAM através de fusão harmônica RRF (Reciprocal Rank Fusion).
     pub fn search_hybrid(
@@ -814,17 +894,22 @@ impl SqliteIndexStore {
             }
         }
 
-        // 2. Canal Semântico: Top 50 UIDs via FlatVectorIndex contíguo em RAM (SIMD)
-        let semantic_uids: Vec<u32> = {
+        // 2. Canal Semântico: usa FlatVectorIndex em RAM se habilitado; caso contrário faz rerank sob demanda direto do SQLite
+        let ram_semantic: Option<Vec<u32>> = {
             let indexes = self.vector_indexes.read().unwrap();
-            if let Some(idx) = indexes.get(mailbox) {
-                idx.search_knn(&query_vec, 50)
-                    .into_iter()
-                    .map(|(uid, _score)| uid)
-                    .collect()
-            } else {
-                Vec::new()
-            }
+            indexes
+                .get(mailbox)
+                .filter(|idx| !idx.is_empty())
+                .map(|idx| {
+                    idx.search_knn(&query_vec, 50)
+                        .into_iter()
+                        .map(|(uid, _score)| uid)
+                        .collect()
+                })
+        };
+        let semantic_uids: Vec<u32> = match ram_semantic {
+            Some(uids) => uids,
+            None => self.rerank_vectors_from_sqlite(mailbox, &lexical_uids, &query_vec, 50),
         };
 
         // 3. Fusão RRF harmônica dos dois canais independentes

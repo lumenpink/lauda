@@ -74,3 +74,65 @@ fn test_sqlite_preload_respects_vector_ram_cap() {
     assert_eq!(capped.vector_index_len("INBOX"), 5);
     assert_eq!(capped.indexed_count("INBOX"), 15);
 }
+
+#[test]
+fn test_sqlite_default_zero_ram_vectors_and_disk_rerank() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db_path = tmp.path().join("zero_ram.db");
+
+    {
+        let store = SqliteIndexStore::open(&db_path).unwrap();
+        for (uid, vec) in [
+            (1u32, vec![0.0, 1.0, 0.0, 0.0]),
+            (2u32, vec![1.0, 0.0, 0.0, 0.0]),
+        ] {
+            let mut tf = HashMap::new();
+            tf.insert("lauda".to_string(), 1);
+            let doc = IndexedDoc {
+                uid,
+                mailbox: "INBOX".to_string(),
+                sender: "a@2lp.in".to_string(),
+                subject: format!("Doc {}", uid),
+                date: "2026-12-08T10:00:00Z".to_string(),
+                is_read: false,
+                is_flagged: false,
+                has_attachments: false,
+                subject_terms: HashSet::new(),
+                sender_terms: HashSet::new(),
+                term_frequencies: tf,
+                doc_len: 1,
+                segment_embeddings: vec![(SegmentKind::Body, vec)],
+            };
+            store.save_document("INBOX", &doc, 0).unwrap();
+        }
+    }
+
+    struct FixedProvider(Vec<f32>);
+    impl lauda_index::EmbeddingProvider for FixedProvider {
+        fn embed(&self, _text: &str) -> Vec<f32> {
+            self.0.clone()
+        }
+        fn try_embed_query(&self, _query: &str) -> Result<Vec<f32>, String> {
+            Ok(self.0.clone())
+        }
+        fn try_embed_passage(&self, _passage: &str) -> Result<Vec<f32>, String> {
+            Ok(self.0.clone())
+        }
+        fn embedding_dim(&self) -> usize {
+            self.0.len()
+        }
+    }
+
+    let reopened = SqliteIndexStore::open(&db_path).unwrap();
+    assert_eq!(reopened.vector_index_len("INBOX"), 0);
+    let results = reopened
+        .search_hybrid_with_provider(
+            "INBOX",
+            "lauda",
+            10,
+            &FixedProvider(vec![1.0, 0.0, 0.0, 0.0]),
+        )
+        .unwrap();
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0].uid, 2);
+}

@@ -175,8 +175,8 @@ fn test_search_bm25_covering_index_plan() {
         "PRAGMA mmap_size deve ser no mínimo 256MB: {mmap_size}"
     );
     assert!(
-        cache_size <= -64000,
-        "PRAGMA cache_size deve ser no mínimo 64MB (-64000 kib): {cache_size}"
+        cache_size <= -4000,
+        "PRAGMA cache_size deve ser no mínimo 4MB (-4000 kib): {cache_size}"
     );
 
     // Valida que o plano de execução para a query BM25 utiliza o índice cobridor
