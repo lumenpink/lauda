@@ -1616,17 +1616,36 @@ impl MailBackend for MaildirBackend {
         let mut items: Vec<ThreadMessageItem> = Vec::new();
         let mut seen = std::collections::HashSet::new();
 
-        for box_name in ["INBOX", "Sent", "Archive", "Trash", "Junk"] {
-            if let Ok(envs) = self.list_messages(username, box_name, None, None).await {
-                for env in envs {
-                    if env.thread_id.as_deref() == Some(thread_id)
-                        && seen.insert((box_name.to_string(), env.uid))
-                        && let Ok(msg) = self.get_message(username, box_name, env.uid).await
-                    {
-                        items.push(ThreadMessageItem {
-                            mailbox: box_name.to_string(),
-                            message: msg,
-                        });
+        // Caminho rápido O(1) via idx_indexed_docs_thread no SQLite
+        if let Some(ref store) = self.sqlite_index
+            && let Ok(locations) = store.get_thread_locations(thread_id)
+        {
+            for (box_name, uid) in locations {
+                if seen.insert((box_name.clone(), uid))
+                    && let Ok(msg) = self.get_message(username, &box_name, uid).await
+                {
+                    items.push(ThreadMessageItem {
+                        mailbox: box_name,
+                        message: msg,
+                    });
+                }
+            }
+        }
+
+        // Fallback em disco apenas quando o índice ainda não possui a thread
+        if items.is_empty() {
+            for box_name in ["INBOX", "Sent", "Archive", "Trash", "Junk"] {
+                if let Ok(envs) = self.list_messages(username, box_name, None, None).await {
+                    for env in envs {
+                        if env.thread_id.as_deref() == Some(thread_id)
+                            && seen.insert((box_name.to_string(), env.uid))
+                            && let Ok(msg) = self.get_message(username, box_name, env.uid).await
+                        {
+                            items.push(ThreadMessageItem {
+                                mailbox: box_name.to_string(),
+                                message: msg,
+                            });
+                        }
                     }
                 }
             }
@@ -1801,12 +1820,63 @@ impl MailBackend for MaildirBackend {
         std::fs::rename(&file_path, &target_path)
             .map_err(|e| BackendError::Internal(e.to_string()))?;
 
-        if let Some(ref store) = self.sqlite_index {
-            let _ = store.remove_document(src_box, uid);
-        }
-
         Self::invalidate_cache_static(&src_dir);
         Self::invalidate_cache_static(&dest_dir);
+
+        if let Some(ref store) = self.sqlite_index {
+            let _ = store.remove_document(src_box, uid);
+            if !dest_box.eq_ignore_ascii_case("Trash")
+                && let Ok(bytes) = std::fs::read(&target_path)
+                && let Some(parsed) = MessageParser::default().parse_headers(&bytes)
+            {
+                let (prefix_to_uid, _) = self.load_uid_maps(&dest_dir);
+                let dest_uid = prefix_to_uid
+                    .get(Self::extract_prefix(&filename))
+                    .copied()
+                    .unwrap_or(1);
+                let subject = parsed.subject().unwrap_or("(Sem assunto)").to_string();
+                let sender = parsed
+                    .from()
+                    .map(Self::format_address)
+                    .unwrap_or_else(|| "Desconhecido".to_string());
+                let date = parsed
+                    .date()
+                    .map(|d| d.to_rfc3339())
+                    .unwrap_or_else(|| "2026-10-05T00:00:00Z".to_string());
+                let (mid, irt, refs) = crate::domain::threading::extract_threading_headers(&parsed);
+                let tid = crate::domain::threading::resolve_thread_id(
+                    mid.as_deref(),
+                    irt.as_deref(),
+                    &refs,
+                    &subject,
+                    &sender,
+                );
+                let doc = lauda_index::IndexedDoc {
+                    uid: dest_uid,
+                    mailbox: dest_box.to_string(),
+                    sender,
+                    subject,
+                    date,
+                    is_read: true,
+                    is_flagged: false,
+                    has_attachments: false,
+                    subject_terms: std::collections::HashSet::new(),
+                    sender_terms: std::collections::HashSet::new(),
+                    term_frequencies: std::collections::HashMap::new(),
+                    doc_len: 0,
+                    segment_embeddings: Vec::new(),
+                };
+                let _ = store.save_document(dest_box, &doc, 0);
+                let _ = store.save_thread_metadata(
+                    dest_box,
+                    dest_uid,
+                    mid.as_deref(),
+                    irt.as_deref(),
+                    &refs,
+                    &tid,
+                );
+            }
+        }
 
         Ok(())
     }
