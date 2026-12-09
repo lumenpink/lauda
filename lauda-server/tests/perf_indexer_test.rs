@@ -164,3 +164,27 @@ fn test_backfill_threads_skips_full_scan_when_no_null_thread_id() {
     // Segunda chamada com tudo preenchido -> pula imediatamente sem varredura (0)
     assert_eq!(store.backfill_threads().unwrap(), 0);
 }
+
+#[test]
+fn test_read_message_for_indexing_truncates_large_body_and_skips_attachments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path();
+    std::fs::create_dir_all(base.join("cur")).unwrap();
+    std::fs::create_dir_all(base.join("new")).unwrap();
+    std::fs::create_dir_all(base.join("tmp")).unwrap();
+
+    let big_body = "palavra ".repeat(50_000); // ~400 KB
+    let eml = format!(
+        "From: a@2lp.in\nTo: lumen@2lp.in\nSubject: Grande\nMessage-ID: <big@2lp.in>\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"B\"\n\n--B\nContent-Type: text/plain; charset=utf-8\n\n{}\n\n--B\nContent-Type: application/octet-stream; name=\"f.bin\"\nContent-Disposition: attachment; filename=\"f.bin\"\nContent-Transfer-Encoding: base64\n\nAAAA\n\n--B--\n",
+        big_body
+    );
+    std::fs::write(base.join("cur/1001.mail:2,S"), eml).unwrap();
+    std::fs::write(base.join("dovecot-uidlist"), "3 V1 N2\n1001 :1001.mail\n").unwrap();
+
+    let msg = MaildirBackend::read_message_for_indexing_static(base, 1001).unwrap();
+    let txt = msg.txt_auto.unwrap();
+    assert!(txt.len() <= 256 * 1024 + 64);
+    assert!(msg.html_sanitized.is_none());
+    assert!(msg.attachments.is_empty());
+    assert!(msg.envelope.has_attachments);
+}

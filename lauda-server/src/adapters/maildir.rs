@@ -1009,11 +1009,92 @@ impl MaildirBackend {
         })
     }
 
-    /// Lê e constrói uma mensagem completa a partir do diretório Maildir sem precisar da instância.
-    pub(crate) fn read_message_static(dir: &Path, uid: u32) -> Option<Message> {
+    /// Lê uma mensagem de forma enxuta para indexação: limita corpo a 256 KB
+    /// antes de converter HTML e não aloca `html_sanitized`, `txt_original` nem `attachments`.
+    pub fn read_message_for_indexing_static(dir: &Path, uid: u32) -> Option<Message> {
+        const MAX_INDEX_BODY_BYTES: usize = 256 * 1024;
+        fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+            if s.len() <= max_bytes {
+                return s;
+            }
+            let mut idx = max_bytes;
+            while idx > 0 && !s.is_char_boundary(idx) {
+                idx -= 1;
+            }
+            &s[..idx]
+        }
+
         let (file_path, _, is_read, is_flagged) = Self::find_message_file_static(dir, uid)?;
         let bytes = std::fs::read(&file_path).ok()?;
-        Self::parse_rfc5322_into_message(uid, is_read, is_flagged, &bytes)
+        let parsed = MessageParser::default().parse(&bytes)?;
+
+        let subject = parsed.subject().unwrap_or("(Sem assunto)").to_string();
+        let sender = parsed
+            .from()
+            .map(Self::format_address)
+            .unwrap_or_else(|| "Desconhecido".to_string());
+        let date = parsed
+            .date()
+            .map(|d| d.to_rfc3339())
+            .unwrap_or_else(|| "2026-10-05T00:00:00Z".to_string());
+        let cc = parsed.cc().map(Self::format_address);
+        let has_attachments = parsed.attachment_count() > 0;
+        let (message_id, in_reply_to, references) =
+            crate::domain::threading::extract_threading_headers(&parsed);
+        let thread_id = Some(crate::domain::threading::resolve_thread_id(
+            message_id.as_deref(),
+            in_reply_to.as_deref(),
+            &references,
+            &subject,
+            &sender,
+        ));
+
+        let txt_auto = if let Some(html) = parsed.body_html(0) {
+            let sliced = truncate_utf8(&html, MAX_INDEX_BODY_BYTES);
+            let (cleaned, _) = clean_ishcondidim_preamble_html(sliced);
+            let clean = Self::clean_comment_tags(&cleaned);
+            let raw_md = html2text::config::plain()
+                .no_table_borders()
+                .string_from_read(clean.as_bytes(), 10_000)
+                .unwrap_or_else(|_| html2text::from_read(clean.as_bytes(), 10_000));
+            let clean_md = urupema::domain::sanitize_markdown_noise(&raw_md);
+            if !clean_md.trim().is_empty() {
+                Some(clean_md)
+            } else {
+                parsed.body_text(0).map(|t| {
+                    let (c, _) =
+                        clean_ishcondidim_preamble_text(truncate_utf8(&t, MAX_INDEX_BODY_BYTES));
+                    Self::clean_comment_tags(&c)
+                })
+            }
+        } else {
+            parsed.body_text(0).map(|t| {
+                let (c, _) =
+                    clean_ishcondidim_preamble_text(truncate_utf8(&t, MAX_INDEX_BODY_BYTES));
+                Self::clean_comment_tags(&c)
+            })
+        };
+
+        Some(Message {
+            envelope: MessageEnvelope {
+                uid,
+                subject,
+                sender,
+                date,
+                is_read,
+                is_flagged,
+                cc,
+                has_attachments,
+                crypto_meta: None,
+                thread_id,
+                message_id,
+                in_reply_to,
+            },
+            txt_auto,
+            txt_original: None,
+            html_sanitized: None,
+            attachments: Vec::new(),
+        })
     }
 
     async fn get_or_init_provider(
@@ -1078,7 +1159,7 @@ impl MaildirBackend {
 
         for chunk in reconcile.to_index.chunks(25) {
             for &uid in chunk {
-                if let Some(msg) = Self::read_message_static(dir, uid) {
+                if let Some(msg) = Self::read_message_for_indexing_static(dir, uid) {
                     let mut temp_index = lauda_index::MessageIndex::new();
                     match temp_index.index_message_semantic_strict(mailbox, &msg, provider.as_ref())
                     {
