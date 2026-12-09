@@ -619,3 +619,19 @@ async fn test_sieve_rules_endpoints() {
     assert_eq!(bundle.rules.len(), 1);
     assert_eq!(bundle.rules[0].name, "Filtrar Logs");
 }
+
+#[tokio::test]
+async fn test_healthz_endpoint_returns_ok_without_auth() {
+    let backend = setup_test_backend();
+    let app = app_router(backend, TEST_SECRET);
+
+    let req = Request::builder()
+        .method("GET")
+        .uri("/healthz")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&body[..], b"ok");
+}

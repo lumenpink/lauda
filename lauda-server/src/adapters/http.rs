@@ -260,6 +260,10 @@ pub struct MarkReadQuery {
     pub read: Option<bool>,
 }
 
+async fn healthz_handler() -> (StatusCode, &'static str) {
+    (StatusCode::OK, "ok")
+}
+
 async fn login_handler(
     State(state): State<AppState>,
     Json(payload): Json<LoginRequest>,
@@ -972,6 +976,7 @@ fn build_router(state: AppState) -> Router {
     });
 
     let base = Router::new()
+        .route("/healthz", get(healthz_handler))
         .route("/auth/login", post(login_handler))
         .route(
             "/auth/service-tokens",

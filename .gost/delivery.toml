@@ -14,4 +14,4 @@ dir = "site"
 [services]
 stack = "mail"
 node = "obizero"
-healthz = "http://127.0.0.1:8080/healthz"
+healthz = "https://lauda.lohn.in/healthz"
