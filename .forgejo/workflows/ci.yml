@@ -169,10 +169,6 @@ jobs:
 
       - name: "Package Artifacts & Generate Checksums"
         run: |
-          if ! command -v cccp >/dev/null 2>&1; then
-            curl -fsSL "https://gambi.2lp.in/api/packages/lumen/generic/cccp/nightly/cccp-linux-amd64" -o /usr/local/bin/cccp
-            chmod +x /usr/local/bin/cccp
-          fi
           VERSION="${{ steps.meta.outputs.version }}"
           mkdir -p dist/packages
 
@@ -220,10 +216,6 @@ jobs:
         env:
           GAMBI_2LP_IN_TOKEN: ${{ secrets.REGISTRY_TOKEN || secrets.GAMBI_2LP_IN_TOKEN || secrets.FORGEJO_TOKEN }}
         run: |
-          if ! command -v cccp >/dev/null 2>&1; then
-            curl -fsSL "https://gambi.2lp.in/api/packages/lumen/generic/cccp/nightly/cccp-linux-amd64" -o /usr/local/bin/cccp
-            chmod +x /usr/local/bin/cccp
-          fi
           VERSION="${{ steps.meta.outputs.version }}"
           for PKG in dist/packages/*; do
             [ -f "$PKG" ] || continue
