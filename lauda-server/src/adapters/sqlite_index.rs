@@ -1069,11 +1069,27 @@ impl SqliteIndexStore {
         Ok(final_results)
     }
 
-    /// Retorna a fatia de mensagens indexadas dos últimos N dias para sincronização offline dos clientes.
+    /// Retorna a fatia de mensagens indexadas dos últimos N dias para sincronização offline dos clientes,
+    /// limitada a `LAUDA_INDEX_SLICE_LIMIT` (padrão 2000) para proteger RAM e latência.
     pub fn get_recent_slice(
         &self,
         mailbox: &str,
         limit_days: u32,
+    ) -> Result<Vec<IndexedDoc>, rusqlite::Error> {
+        let max_rows = std::env::var("LAUDA_INDEX_SLICE_LIMIT")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(2000);
+        self.get_recent_slice_with_limit(mailbox, limit_days, max_rows)
+    }
+
+    /// Versão parametrizada com limite máximo explícito de documentos retornados.
+    pub fn get_recent_slice_with_limit(
+        &self,
+        mailbox: &str,
+        limit_days: u32,
+        max_rows: usize,
     ) -> Result<Vec<IndexedDoc>, rusqlite::Error> {
         let cutoff_date = if limit_days > 0 {
             Utc::now() - chrono::Duration::days(limit_days as i64)
@@ -1085,11 +1101,11 @@ impl SqliteIndexStore {
         let mut stmt = conn.prepare(
             "SELECT uid, subject, sender, date, is_read, is_flagged, has_attachments,
                     doc_len, terms_json
-             FROM indexed_documents WHERE mailbox = ?1 ORDER BY uid DESC",
+             FROM indexed_documents WHERE mailbox = ?1 ORDER BY uid DESC LIMIT ?2",
         )?;
 
         let mut list = Vec::new();
-        let rows = stmt.query_map(params![mailbox], |row| {
+        let rows = stmt.query_map(params![mailbox, max_rows as i64], |row| {
             let uid: u32 = row.get(0)?;
             let subject: String = row.get(1)?;
             let sender: String = row.get(2)?;

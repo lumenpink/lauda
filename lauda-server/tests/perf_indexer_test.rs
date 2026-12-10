@@ -265,3 +265,33 @@ async fn test_search_empty_query_is_bounded_and_get_thread_404_fast() {
         lauda_server::domain::ports::BackendError::NotFound(_)
     ));
 }
+
+#[test]
+fn test_get_recent_slice_respects_limit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db_path = tmp.path().join("slice_limit.db");
+    let store = SqliteIndexStore::open(&db_path).unwrap();
+
+    for uid in 1..=10u32 {
+        let doc = IndexedDoc {
+            uid,
+            mailbox: "INBOX".to_string(),
+            sender: "a@2lp.in".to_string(),
+            subject: format!("Msg {}", uid),
+            date: chrono::Utc::now().to_rfc3339(),
+            is_read: false,
+            is_flagged: false,
+            has_attachments: false,
+            subject_terms: HashSet::new(),
+            sender_terms: HashSet::new(),
+            term_frequencies: HashMap::new(),
+            doc_len: 0,
+            segment_embeddings: Vec::new(),
+        };
+        store.save_document("INBOX", &doc, 0).unwrap();
+    }
+
+    let slice = store.get_recent_slice_with_limit("INBOX", 90, 4).unwrap();
+    assert_eq!(slice.len(), 4);
+    assert_eq!(slice[0].uid, 10);
+}

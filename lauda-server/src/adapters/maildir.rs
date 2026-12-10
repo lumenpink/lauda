@@ -2192,12 +2192,6 @@ impl MailBackend for MaildirBackend {
     ) -> Result<Vec<lauda_index::IndexedDoc>, BackendError> {
         let _ = username;
         if let Some(ref store) = self.sqlite_index {
-            // Garante reconciliação antes de exportar o slice
-            if let Ok(dir) = self.resolve_mailbox_dir(mailbox) {
-                let (_, uid_to_prefix) = self.load_uid_maps(&dir);
-                let active_uids: HashSet<u32> = uid_to_prefix.keys().copied().collect();
-                let _ = store.reconcile_mailbox(mailbox, &active_uids);
-            }
             store.get_recent_slice(mailbox, days).map_err(|e| {
                 BackendError::Internal(format!("Erro ao obter fatia de índice: {}", e))
             })
