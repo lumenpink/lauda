@@ -188,3 +188,47 @@ fn test_read_message_for_indexing_truncates_large_body_and_skips_attachments() {
     assert!(msg.attachments.is_empty());
     assert!(msg.envelope.has_attachments);
 }
+
+#[test]
+fn test_sqlite_list_threads_groups_and_paginates() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db_path = tmp.path().join("threads_sql.db");
+    let store = SqliteIndexStore::open(&db_path).unwrap();
+
+    for (uid, tid, sender, date, is_read) in [
+        (1u32, "t1", "alice@2lp.in", "2026-12-01T10:00:00Z", true),
+        (2u32, "t1", "bob@2lp.in", "2026-12-01T11:00:00Z", false),
+        (3u32, "t2", "carol@2lp.in", "2026-12-02T10:00:00Z", false),
+    ] {
+        let doc = IndexedDoc {
+            uid,
+            mailbox: "INBOX".to_string(),
+            sender: sender.to_string(),
+            subject: format!("Sub {}", tid),
+            date: date.to_string(),
+            is_read,
+            is_flagged: false,
+            has_attachments: false,
+            subject_terms: HashSet::new(),
+            sender_terms: HashSet::new(),
+            term_frequencies: HashMap::new(),
+            doc_len: 0,
+            segment_embeddings: Vec::new(),
+        };
+        store.save_document("INBOX", &doc, 0).unwrap();
+        store
+            .save_thread_metadata("INBOX", uid, None, None, &[], tid)
+            .unwrap();
+    }
+
+    let page1 = store.list_threads("INBOX", 1, 0).unwrap();
+    assert_eq!(page1.len(), 1);
+    assert_eq!(page1[0].thread_id, "t2");
+
+    let all = store.list_threads("INBOX", 10, 0).unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[1].thread_id, "t1");
+    assert_eq!(all[1].count, 2);
+    assert_eq!(all[1].unread_count, 1);
+    assert_eq!(all[1].participants.len(), 2);
+}

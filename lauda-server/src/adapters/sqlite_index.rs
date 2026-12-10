@@ -1342,6 +1342,56 @@ impl SqliteIndexStore {
         Ok(count)
     }
 
+    /// Lista e pagina threads agrupadas diretamente no SQLite sem abrir arquivos no Maildir.
+    pub fn list_threads(
+        &self,
+        mailbox: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<lauda_types::ThreadSummary>, rusqlite::Error> {
+        let conn = self.read_conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT COALESCE(NULLIF(thread_id, ''), 'uid-' || CAST(uid AS TEXT)) AS tid,
+                    MIN(subject) AS subj,
+                    GROUP_CONCAT(DISTINCT sender) AS parts,
+                    COUNT(*) AS cnt,
+                    SUM(CASE WHEN is_read = 0 THEN 1 ELSE 0 END) AS unread_cnt,
+                    MAX(date) AS last_dt,
+                    MAX(uid) AS last_u
+             FROM indexed_documents
+             WHERE mailbox = ?1
+             GROUP BY tid
+             ORDER BY last_dt DESC, last_u DESC
+             LIMIT ?2 OFFSET ?3",
+        )?;
+
+        let rows = stmt.query_map(params![mailbox, limit as i64, offset as i64], |r| {
+            let thread_id: String = r.get(0)?;
+            let subject: String = r.get(1)?;
+            let parts_raw: Option<String> = r.get(2)?;
+            let count: i64 = r.get(3)?;
+            let unread_count: i64 = r.get(4)?;
+            let last_date: String = r.get(5)?;
+            let last_uid: u32 = r.get(6)?;
+            let participants = parts_raw
+                .unwrap_or_default()
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            Ok(lauda_types::ThreadSummary {
+                thread_id,
+                subject,
+                participants,
+                count: count.max(0) as usize,
+                unread_count: unread_count.max(0) as usize,
+                last_date,
+                last_uid,
+            })
+        })?;
+        rows.collect()
+    }
+
     /// Retorna `(mailbox, uid)` de todas as mensagens pertencentes a uma `thread_id`, em ordem cronológica.
     pub fn get_thread_locations(
         &self,

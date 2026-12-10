@@ -1654,6 +1654,14 @@ impl MailBackend for MaildirBackend {
         limit: Option<usize>,
         offset: Option<usize>,
     ) -> Result<Vec<ThreadSummary>, BackendError> {
+        if let Some(ref store) = self.sqlite_index
+            && store.indexed_count(mailbox) > 0
+            && let Ok(threads) =
+                store.list_threads(mailbox, limit.unwrap_or(50), offset.unwrap_or(0))
+        {
+            return Ok(threads);
+        }
+
         let envs = self.list_messages(username, mailbox, None, None).await?;
         let mut by_tid: HashMap<String, ThreadSummary> = HashMap::new();
         for env in envs {
