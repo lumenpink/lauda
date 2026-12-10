@@ -1358,54 +1358,70 @@ impl SqliteIndexStore {
         Ok(count)
     }
 
-    /// Lista e pagina threads agrupadas diretamente no SQLite sem abrir arquivos no Maildir.
+    /// Lista e pagina threads agrupadas diretamente no SQLite a partir da janela recente de UIDs
+    /// (`idx_indexed_docs_box_uid`), evitando full table scan em caixas com dezenas de milhares de e-mails.
     pub fn list_threads(
         &self,
         mailbox: &str,
         limit: usize,
         offset: usize,
     ) -> Result<Vec<lauda_types::ThreadSummary>, rusqlite::Error> {
+        let window = offset.saturating_add(limit).saturating_mul(15).max(500);
         let conn = self.read_conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT COALESCE(NULLIF(thread_id, ''), 'uid-' || CAST(uid AS TEXT)) AS tid,
-                    MIN(subject) AS subj,
-                    GROUP_CONCAT(DISTINCT sender) AS parts,
-                    COUNT(*) AS cnt,
-                    SUM(CASE WHEN is_read = 0 THEN 1 ELSE 0 END) AS unread_cnt,
-                    MAX(date) AS last_dt,
-                    MAX(uid) AS last_u
+            "SELECT uid, subject, sender, date, is_read,
+                    COALESCE(NULLIF(thread_id, ''), 'uid-' || CAST(uid AS TEXT)) AS tid
              FROM indexed_documents
              WHERE mailbox = ?1
-             GROUP BY tid
-             ORDER BY last_dt DESC, last_u DESC
-             LIMIT ?2 OFFSET ?3",
+             ORDER BY uid DESC
+             LIMIT ?2",
         )?;
 
-        let rows = stmt.query_map(params![mailbox, limit as i64, offset as i64], |r| {
-            let thread_id: String = r.get(0)?;
-            let subject: String = r.get(1)?;
-            let parts_raw: Option<String> = r.get(2)?;
-            let count: i64 = r.get(3)?;
-            let unread_count: i64 = r.get(4)?;
-            let last_date: String = r.get(5)?;
-            let last_uid: u32 = r.get(6)?;
-            let participants = parts_raw
-                .unwrap_or_default()
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-            Ok(lauda_types::ThreadSummary {
-                thread_id,
-                subject,
-                participants,
-                count: count.max(0) as usize,
-                unread_count: unread_count.max(0) as usize,
-                last_date,
-                last_uid,
-            })
+        let rows = stmt.query_map(params![mailbox, window as i64], |r| {
+            Ok((
+                r.get::<_, u32>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)? != 0,
+                r.get::<_, String>(5)?,
+            ))
         })?;
-        rows.collect()
+
+        let mut by_tid: HashMap<String, lauda_types::ThreadSummary> = HashMap::new();
+        for row in rows.flatten() {
+            let (uid, subject, sender, date, is_read, tid) = row;
+            let entry = by_tid
+                .entry(tid.clone())
+                .or_insert_with(|| lauda_types::ThreadSummary {
+                    thread_id: tid,
+                    subject: subject.clone(),
+                    participants: Vec::new(),
+                    count: 0,
+                    unread_count: 0,
+                    last_date: date.clone(),
+                    last_uid: uid,
+                });
+            entry.count += 1;
+            if !is_read {
+                entry.unread_count += 1;
+            }
+            if !entry.participants.contains(&sender) {
+                entry.participants.push(sender);
+            }
+            if date > entry.last_date || (date == entry.last_date && uid > entry.last_uid) {
+                entry.last_date = date;
+                entry.last_uid = uid;
+            }
+        }
+
+        let mut threads: Vec<lauda_types::ThreadSummary> = by_tid.into_values().collect();
+        threads.sort_by(|a, b| {
+            b.last_date
+                .cmp(&a.last_date)
+                .then_with(|| b.last_uid.cmp(&a.last_uid))
+        });
+        Ok(threads.into_iter().skip(offset).take(limit).collect())
     }
 
     /// Retorna `(mailbox, uid)` de todas as mensagens pertencentes a uma `thread_id`, em ordem cronológica.
