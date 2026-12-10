@@ -232,3 +232,36 @@ fn test_sqlite_list_threads_groups_and_paginates() {
     assert_eq!(all[1].unread_count, 1);
     assert_eq!(all[1].participants.len(), 2);
 }
+
+#[tokio::test]
+async fn test_search_empty_query_is_bounded_and_get_thread_404_fast() {
+    use lauda_server::domain::ports::MailBackend;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path();
+    std::fs::create_dir_all(base.join("cur")).unwrap();
+    std::fs::create_dir_all(base.join("new")).unwrap();
+    std::fs::create_dir_all(base.join("tmp")).unwrap();
+
+    let eml = "From: a@2lp.in\nTo: lumen@2lp.in\nSubject: Msg\nMessage-ID: <m1@2lp.in>\nDate: Mon, 01 Dec 2026 10:00:00 +0000\n\nOi\n";
+    std::fs::write(base.join("cur/1001.mail:2,S"), eml).unwrap();
+    std::fs::write(base.join("dovecot-uidlist"), "3 V1 N2\n1001 :1001.mail\n").unwrap();
+
+    let backend = MaildirBackend::new(base);
+    backend.sync_all_mailboxes_once().await;
+
+    let res = backend
+        .search_messages("lumen", "INBOX", "   ")
+        .await
+        .unwrap();
+    assert_eq!(res.messages.len(), 1);
+
+    let err = backend
+        .get_thread("lumen", "thread-inexistente")
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        lauda_server::domain::ports::BackendError::NotFound(_)
+    ));
+}

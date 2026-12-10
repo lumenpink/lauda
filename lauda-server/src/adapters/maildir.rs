@@ -1721,8 +1721,13 @@ impl MailBackend for MaildirBackend {
             }
         }
 
-        // Fallback em disco apenas quando o índice ainda não possui a thread
-        if items.is_empty() {
+        // Fallback em disco apenas quando o índice está ausente ou ainda vazio
+        let index_empty = self
+            .sqlite_index
+            .as_ref()
+            .map(|s| s.indexed_count("INBOX") == 0)
+            .unwrap_or(true);
+        if items.is_empty() && index_empty {
             for box_name in ["INBOX", "Sent", "Archive", "Trash", "Junk"] {
                 if let Ok(envs) = self.list_messages(username, box_name, None, None).await {
                     for env in envs {
@@ -2117,7 +2122,9 @@ impl MailBackend for MaildirBackend {
                 .unwrap_or_else(|_| MailboxSyncStatus::new(0, total_count));
 
             if query.trim().is_empty() {
-                let envelopes = self.list_messages(username, mailbox, None, None).await?;
+                let envelopes = self
+                    .list_messages(username, mailbox, Some(50), Some(0))
+                    .await?;
                 return Ok(SearchResult {
                     messages: envelopes,
                     sync_status,
@@ -2134,7 +2141,9 @@ impl MailBackend for MaildirBackend {
                 sync_status,
             })
         } else {
-            let envelopes = self.list_messages(username, mailbox, None, None).await?;
+            let envelopes = self
+                .list_messages(username, mailbox, Some(50), Some(0))
+                .await?;
             let total_count = envelopes.len() as u64;
             let sync_status = MailboxSyncStatus::new(total_count, total_count);
 
