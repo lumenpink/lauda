@@ -156,6 +156,7 @@ pub fn App() -> Element {
     let mut sync_pending_count = use_signal(|| 0usize);
     #[allow(unused_mut)]
     let mut outbox_pending_count = use_signal(|| 0usize);
+    let sync_notify = use_context_provider(|| std::sync::Arc::new(tokio::sync::Notify::new()));
 
     #[cfg(not(target_arch = "wasm32"))]
     // Carregamento inicial SWR do cache local no desktop/mobile (0ms bloqueio)
@@ -177,6 +178,30 @@ pub fn App() -> Element {
         }
         if let Ok(count) = outbox.pending_count() {
             outbox_pending_count.set(count);
+        }
+    });
+
+    // Worker FIFO dedicado: drena a fila imediatamente ao receber notificacao da UI
+    let fifo_notify = sync_notify.clone();
+    use_effect(move || {
+        let sess = session.read().clone();
+        let notify = fifo_notify.clone();
+        if let Some(token) = sess.token {
+            spawn(async move {
+                let cache_dir = crate::domain::cache::get_default_cache_dir();
+                let client = HttpApiClient::new(sess.server_url.clone());
+                loop {
+                    notify.notified().await;
+                    let ok = crate::domain::sync::flush_pending_actions_fifo(
+                        &client, &token, &cache_dir,
+                    )
+                    .await;
+                    is_online.set(ok);
+                    if session.read().token.is_none() {
+                        break;
+                    }
+                }
+            });
         }
     });
 
@@ -211,35 +236,16 @@ pub fn App() -> Element {
                 ));
 
                 loop {
+                    let fifo_ok = crate::domain::sync::flush_pending_actions_fifo(
+                        &client, &token, &cache_dir,
+                    )
+                    .await;
+                    if !fifo_ok {
+                        is_online.set(false);
+                    }
+
                     #[cfg(not(target_arch = "wasm32"))]
                     {
-                        // 1. Flush de Ações Pendentes
-                        if let Ok(pending_actions) = actions.list() {
-                            for act in pending_actions {
-                                let res = match act.action {
-                                    crate::domain::sync::ActionType::MarkRead { read } => {
-                                        client.mark_read(&token, &act.mailbox, act.uid, read).await
-                                    }
-                                    crate::domain::sync::ActionType::MarkFlagged { flagged } => {
-                                        client
-                                            .mark_flagged(&token, &act.mailbox, act.uid, flagged)
-                                            .await
-                                    }
-                                    crate::domain::sync::ActionType::Move { ref dest_box } => {
-                                        client
-                                            .move_message(&token, act.uid, &act.mailbox, dest_box)
-                                            .await
-                                    }
-                                    crate::domain::sync::ActionType::Delete => {
-                                        client.delete_message(&token, &act.mailbox, act.uid).await
-                                    }
-                                };
-                                if res.is_ok() {
-                                    let _ = actions.remove(&act.id);
-                                }
-                            }
-                        }
-
                         // 2. Flush de Outbox
                         if let Ok(pending_items) = outbox.list() {
                             for item in pending_items {
@@ -267,41 +273,6 @@ pub fn App() -> Element {
 
                         if let Ok(count) = outbox.pending_count() {
                             outbox_pending_count.set(count);
-                        }
-                    }
-
-                    #[cfg(target_arch = "wasm32")]
-                    {
-                        if let Ok(pending_actions) =
-                            crate::domain::cache::LocalMessageCache::list_actions_idb().await
-                        {
-                            for act in pending_actions {
-                                let res = match act.action {
-                                    crate::domain::sync::ActionType::MarkRead { read } => {
-                                        client.mark_read(&token, &act.mailbox, act.uid, read).await
-                                    }
-                                    crate::domain::sync::ActionType::MarkFlagged { flagged } => {
-                                        client
-                                            .mark_flagged(&token, &act.mailbox, act.uid, flagged)
-                                            .await
-                                    }
-                                    crate::domain::sync::ActionType::Move { ref dest_box } => {
-                                        client
-                                            .move_message(&token, act.uid, &act.mailbox, dest_box)
-                                            .await
-                                    }
-                                    crate::domain::sync::ActionType::Delete => {
-                                        client.delete_message(&token, &act.mailbox, act.uid).await
-                                    }
-                                };
-                                if res.is_ok() {
-                                    let _ =
-                                        crate::domain::cache::LocalMessageCache::remove_action_idb(
-                                            &act.id,
-                                        )
-                                        .await;
-                                }
-                            }
                         }
                     }
 

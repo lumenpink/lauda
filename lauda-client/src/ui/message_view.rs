@@ -91,7 +91,7 @@ pub fn MessageView(
         let sess = session.read().clone();
         let box_name = current_mailbox.read().clone();
         let current_opt = active_message.read().clone();
-        if let Some(token) = sess.token
+        if sess.token.is_some()
             && let Some(current) = current_opt
         {
             let uid = current.envelope.uid;
@@ -117,9 +117,9 @@ pub fn MessageView(
                 }
             }
 
-            // Persiste no cache e enfileira na fila offline (Desktop e WASM)
+            // Persiste no cache e enfileira na fila offline FIFO (Desktop e WASM)
             let now_unix = crate::domain::time::current_unix_timestamp();
-            let mut act_id = format!("{}_{}_{}", box_name, uid, now_unix);
+            let sync_notify = try_consume_context::<std::sync::Arc<tokio::sync::Notify>>();
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let cache_dir = crate::domain::cache::get_default_cache_dir();
@@ -127,13 +127,14 @@ pub fn MessageView(
                 let _ = cache.mark_envelope_read(&box_name, uid, new_read);
 
                 let actions = crate::domain::sync::ActionsQueue::new(&cache_dir);
-                if let Ok(queued) = actions.enqueue(
+                let _ = actions.enqueue(
                     uid,
                     &box_name,
                     crate::domain::sync::ActionType::MarkRead { read: new_read },
                     now_unix,
-                ) {
-                    act_id = queued.id;
+                );
+                if let Some(notify) = sync_notify {
+                    notify.notify_one();
                 }
             }
 
@@ -145,34 +146,13 @@ pub fn MessageView(
                     crate::domain::sync::ActionType::MarkRead { read: new_read },
                     now_unix,
                 );
-                act_id = act.id.clone();
                 wasm_bindgen_futures::spawn_local(async move {
                     let _ = crate::domain::cache::LocalMessageCache::enqueue_action_idb(&act).await;
+                    if let Some(notify) = sync_notify {
+                        notify.notify_one();
+                    }
                 });
             }
-
-            let server_url = sess.server_url.clone();
-            let b_name = box_name.clone();
-            spawn(async move {
-                let client = HttpApiClient::new(server_url);
-                if client
-                    .mark_read(&token, &b_name, uid, new_read)
-                    .await
-                    .is_ok()
-                {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        let cache_dir = crate::domain::cache::get_default_cache_dir();
-                        let actions = crate::domain::sync::ActionsQueue::new(&cache_dir);
-                        let _ = actions.remove(&act_id);
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    {
-                        let _ = crate::domain::cache::LocalMessageCache::remove_action_idb(&act_id)
-                            .await;
-                    }
-                }
-            });
         }
     };
 
@@ -513,13 +493,19 @@ pub fn MessageView(
                     mb.unread_messages -= 1;
                 }
                 let _ = cache.mark_envelope_read(&box_name, target_uid, true);
+                let sync_notify = try_consume_context::<std::sync::Arc<tokio::sync::Notify>>();
                 #[cfg(not(target_arch = "wasm32"))]
-                let _ = actions.enqueue(
-                    target_uid,
-                    &box_name,
-                    crate::domain::sync::ActionType::MarkRead { read: true },
-                    now_unix,
-                );
+                {
+                    let _ = actions.enqueue(
+                        target_uid,
+                        &box_name,
+                        crate::domain::sync::ActionType::MarkRead { read: true },
+                        now_unix,
+                    );
+                    if let Some(notify) = sync_notify {
+                        notify.notify_one();
+                    }
+                }
 
                 #[cfg(target_arch = "wasm32")]
                 {
@@ -530,24 +516,11 @@ pub fn MessageView(
                         action: crate::domain::sync::ActionType::MarkRead { read: true },
                         created_at_unix: now_unix,
                     };
-                    let token_opt = sess.token.clone();
-                    let server_url = sess.server_url.clone();
-                    let b_name = box_name.clone();
                     wasm_bindgen_futures::spawn_local(async move {
                         let _ =
                             crate::domain::cache::LocalMessageCache::enqueue_action_idb(&act).await;
-                        if let Some(t) = token_opt {
-                            let client = HttpApiClient::new(server_url);
-                            if client
-                                .mark_read(&t, &b_name, target_uid, true)
-                                .await
-                                .is_ok()
-                            {
-                                let _ = crate::domain::cache::LocalMessageCache::remove_action_idb(
-                                    &act.id,
-                                )
-                                .await;
-                            }
+                        if let Some(notify) = sync_notify {
+                            notify.notify_one();
                         }
                     });
                 }

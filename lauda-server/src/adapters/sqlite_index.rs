@@ -1472,4 +1472,60 @@ impl SqliteIndexStore {
         }
         Ok(None)
     }
+
+    pub fn update_read_flag(
+        &self,
+        mailbox: &str,
+        uid: u32,
+        is_read: bool,
+    ) -> Result<usize, rusqlite::Error> {
+        let conn = self.write_conn.lock().unwrap();
+        conn.execute(
+            "UPDATE indexed_documents SET is_read = ?1 WHERE mailbox = ?2 AND uid = ?3",
+            params![if is_read { 1 } else { 0 }, mailbox, uid],
+        )
+    }
+
+    #[cfg(test)]
+    pub fn test_has_read_flag(&self, mailbox: &str, uid: u32) -> Option<bool> {
+        let conn = self.read_conn.lock().unwrap();
+        conn.query_row(
+            "SELECT is_read FROM indexed_documents WHERE mailbox = ?1 AND uid = ?2",
+            params![mailbox, uid],
+            |r| Ok(r.get::<_, i64>(0)? != 0),
+        )
+        .ok()
+    }
+}
+
+#[cfg(test)]
+mod read_flag_tests {
+    use super::*;
+
+    #[test]
+    fn update_read_flag_updates_indexed_document() {
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        let store = SqliteIndexStore::open(tmp.path()).unwrap();
+        let doc = IndexedDoc {
+            uid: 501,
+            mailbox: "INBOX".to_string(),
+            subject: "Teste".to_string(),
+            sender: "a@b.com".to_string(),
+            date: "2026-12-11T10:00:00Z".to_string(),
+            is_read: false,
+            is_flagged: false,
+            has_attachments: false,
+            doc_len: 1,
+            term_frequencies: Default::default(),
+            subject_terms: Default::default(),
+            sender_terms: Default::default(),
+            segment_embeddings: Default::default(),
+        };
+        store.save_document("INBOX", &doc, 1000).unwrap();
+        assert_eq!(store.test_has_read_flag("INBOX", 501), Some(false));
+
+        let updated = store.update_read_flag("INBOX", 501, true).unwrap();
+        assert_eq!(updated, 1);
+        assert_eq!(store.test_has_read_flag("INBOX", 501), Some(true));
+    }
 }

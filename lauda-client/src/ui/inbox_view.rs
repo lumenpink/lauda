@@ -23,87 +23,41 @@ pub enum InboxFilter {
 
 /// Enfileira um lote de ações offline e dispara a sincronização oportunista em background.
 fn enqueue_and_dispatch_batch(
-    sess: SessionConfig,
+    _sess: SessionConfig,
     actions_list: Vec<crate::domain::sync::QueuedAction>,
 ) {
     if actions_list.is_empty() {
         return;
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    let mut queued_ids: Vec<(crate::domain::sync::QueuedAction, String)> =
-        Vec::with_capacity(actions_list.len());
-    #[cfg(target_arch = "wasm32")]
-    let queued_ids: Vec<(crate::domain::sync::QueuedAction, String)> = actions_list
-        .iter()
-        .map(|a| (a.clone(), a.id.clone()))
-        .collect();
+    let sync_notify = try_consume_context::<std::sync::Arc<tokio::sync::Notify>>();
 
     #[cfg(not(target_arch = "wasm32"))]
     {
         let cache_dir = get_default_cache_dir();
         let queue = ActionsQueue::new(&cache_dir);
         for act in actions_list {
-            let final_id = queue
-                .enqueue(
-                    act.uid,
-                    &act.mailbox,
-                    act.action.clone(),
-                    act.created_at_unix,
-                )
-                .map(|q| q.id)
-                .unwrap_or_else(|_| act.id.clone());
-            queued_ids.push((act, final_id));
+            let _ = queue.enqueue(
+                act.uid,
+                &act.mailbox,
+                act.action.clone(),
+                act.created_at_unix,
+            );
+        }
+        if let Some(notify) = sync_notify {
+            notify.notify_one();
         }
     }
 
     #[cfg(target_arch = "wasm32")]
     {
-        let to_idb = actions_list.clone();
+        let to_idb = actions_list;
         wasm_bindgen_futures::spawn_local(async move {
             for act in to_idb {
                 let _ = LocalMessageCache::enqueue_action_idb(&act).await;
             }
-        });
-    }
-
-    if let Some(token) = sess.token {
-        let server_url = sess.server_url;
-        spawn(async move {
-            let client = HttpApiClient::new(server_url);
-            #[cfg(not(target_arch = "wasm32"))]
-            let queue = ActionsQueue::new(get_default_cache_dir());
-
-            for (act, act_id) in queued_ids {
-                let ok = match &act.action {
-                    ActionType::Delete => client
-                        .delete_message(&token, &act.mailbox, act.uid)
-                        .await
-                        .is_ok(),
-                    ActionType::Move { dest_box } => client
-                        .move_message(&token, act.uid, &act.mailbox, dest_box)
-                        .await
-                        .is_ok(),
-                    ActionType::MarkRead { read } => client
-                        .mark_read(&token, &act.mailbox, act.uid, *read)
-                        .await
-                        .is_ok(),
-                    ActionType::MarkFlagged { flagged } => client
-                        .mark_flagged(&token, &act.mailbox, act.uid, *flagged)
-                        .await
-                        .is_ok(),
-                };
-
-                if ok {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        let _ = queue.remove(&act_id);
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    {
-                        let _ = LocalMessageCache::remove_action_idb(&act_id).await;
-                    }
-                }
+            if let Some(notify) = sync_notify {
+                notify.notify_one();
             }
         });
     }
@@ -981,6 +935,11 @@ pub fn InboxView(
                                             if let Some(m) = messages.write().iter_mut().find(|m| m.uid == uid) {
                                                 m.is_read = true;
                                             }
+                                            if let Some(search_list) = search_envelopes.write().as_mut()
+                                                && let Some(m) = search_list.iter_mut().find(|m| m.uid == uid)
+                                            {
+                                                m.is_read = true;
+                                            }
                                             if let Some(mb) = mailboxes.write().iter_mut().find(|mb| mb.name == box_name)
                                                 && mb.unread_messages > 0
                                             {
@@ -988,9 +947,15 @@ pub fn InboxView(
                                             }
                                             // Persiste imediatamente no cache local (SQLite / Storage)
                                             let _ = cache.mark_envelope_read(&box_name, uid, true);
-                                            // Enfileira na fila offline para garantir resiliência
+                                            let sync_notify = try_consume_context::<std::sync::Arc<tokio::sync::Notify>>();
+                                            // Enfileira na fila offline FIFO e acorda o worker único
                                             #[cfg(not(target_arch = "wasm32"))]
-                                            let _ = actions.enqueue(uid, &box_name, ActionType::MarkRead { read: true }, now_unix);
+                                            {
+                                                let _ = actions.enqueue(uid, &box_name, ActionType::MarkRead { read: true }, now_unix);
+                                                if let Some(notify) = sync_notify {
+                                                    notify.notify_one();
+                                                }
+                                            }
 
                                             #[cfg(target_arch = "wasm32")]
                                             {
@@ -1001,16 +966,10 @@ pub fn InboxView(
                                                     action: ActionType::MarkRead { read: true },
                                                     created_at_unix: now_unix,
                                                 };
-                                                let token_opt = sess.token.clone();
-                                                let server_url = sess.server_url.clone();
-                                                let b_name = box_name.clone();
                                                 wasm_bindgen_futures::spawn_local(async move {
                                                     let _ = LocalMessageCache::enqueue_action_idb(&act).await;
-                                                    if let Some(t) = token_opt {
-                                                        let client = HttpApiClient::new(server_url);
-                                                        if client.mark_read(&t, &b_name, uid, true).await.is_ok() {
-                                                            let _ = LocalMessageCache::remove_action_idb(&act.id).await;
-                                                        }
+                                                    if let Some(notify) = sync_notify {
+                                                        notify.notify_one();
                                                     }
                                                 });
                                             }

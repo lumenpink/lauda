@@ -923,3 +923,236 @@ impl<C: MailApiClient + 'static> BackgroundSyncWorker<C> {
         }
     }
 }
+
+pub fn sort_pending_actions_fifo(actions: &mut [QueuedAction]) {
+    actions.sort_by(|a, b| {
+        a.created_at_unix
+            .cmp(&b.created_at_unix)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
+/// Erros definitivos (404) descartam a acao para nao travar o restante da fila;
+/// erros de rede/5xx/auth mantem a acao na fila e travam o estado local ate confirmar.
+pub fn should_drop_failed_action(err: &ClientError) -> bool {
+    matches!(err, ClientError::NotFound)
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct FifoDrainOutcome {
+    pub remove_ids: Vec<String>,
+    pub halted_on_transient: bool,
+}
+
+pub async fn drain_actions_fifo_with<F, Fut>(
+    actions: &[QueuedAction],
+    mut dispatch: F,
+) -> FifoDrainOutcome
+where
+    F: FnMut(&QueuedAction) -> Fut,
+    Fut: std::future::Future<Output = Result<(), ClientError>>,
+{
+    let mut outcome = FifoDrainOutcome::default();
+    for act in actions {
+        match dispatch(act).await {
+            Ok(()) => outcome.remove_ids.push(act.id.clone()),
+            Err(err) if should_drop_failed_action(&err) => {
+                outcome.remove_ids.push(act.id.clone());
+            }
+            Err(_) => {
+                outcome.halted_on_transient = true;
+                break;
+            }
+        }
+    }
+    outcome
+}
+
+pub async fn dispatch_queued_action(
+    client: &dyn MailApiClient,
+    token: &str,
+    act: &QueuedAction,
+) -> Result<(), ClientError> {
+    match &act.action {
+        ActionType::MarkRead { read } => {
+            client.mark_read(token, &act.mailbox, act.uid, *read).await
+        }
+        ActionType::MarkFlagged { flagged } => {
+            client
+                .mark_flagged(token, &act.mailbox, act.uid, *flagged)
+                .await
+        }
+        ActionType::Move { dest_box } => {
+            client
+                .move_message(token, act.uid, &act.mailbox, dest_box)
+                .await
+        }
+        ActionType::Delete => client.delete_message(token, &act.mailbox, act.uid).await,
+    }
+}
+
+/// Drena a fila persistente em ordem FIFO de forma serializada.
+/// Retorna true se houve progresso sem erro transitorio.
+pub async fn flush_pending_actions_fifo(
+    client: &dyn MailApiClient,
+    token: &str,
+    _cache_dir: &std::path::Path,
+) -> bool {
+    static FIFO_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    let _guard = FIFO_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let queue = ActionsQueue::new(_cache_dir);
+        let Ok(mut pending) = queue.list() else {
+            return true;
+        };
+        sort_pending_actions_fifo(&mut pending);
+        let outcome = drain_actions_fifo_with(&pending, |act| {
+            let act = act.clone();
+            async move { dispatch_queued_action(client, token, &act).await }
+        })
+        .await;
+        for id in outcome.remove_ids {
+            let _ = queue.remove(&id);
+        }
+        !outcome.halted_on_transient
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        let Ok(mut pending) = crate::domain::cache::LocalMessageCache::list_actions_idb().await
+        else {
+            return true;
+        };
+        sort_pending_actions_fifo(&mut pending);
+        let outcome = drain_actions_fifo_with(&pending, |act| {
+            let act = act.clone();
+            async move { dispatch_queued_action(client, token, &act).await }
+        })
+        .await;
+        for id in outcome.remove_ids {
+            let _ = crate::domain::cache::LocalMessageCache::remove_action_idb(&id).await;
+        }
+        !outcome.halted_on_transient
+    }
+}
+
+#[cfg(test)]
+mod fifo_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn fifo_stops_on_transient_error_and_preserves_order() {
+        let mut queue = vec![
+            QueuedAction {
+                id: "INBOX_10_100".to_string(),
+                uid: 10,
+                mailbox: "INBOX".to_string(),
+                action: ActionType::MarkRead { read: true },
+                created_at_unix: 100,
+            },
+            QueuedAction {
+                id: "INBOX_20_101".to_string(),
+                uid: 20,
+                mailbox: "INBOX".to_string(),
+                action: ActionType::MarkFlagged { flagged: true },
+                created_at_unix: 101,
+            },
+            QueuedAction {
+                id: "INBOX_30_102".to_string(),
+                uid: 30,
+                mailbox: "INBOX".to_string(),
+                action: ActionType::Delete,
+                created_at_unix: 102,
+            },
+        ];
+        // Embaralha para validar ordenacao FIFO
+        queue.reverse();
+        sort_pending_actions_fifo(&mut queue);
+
+        let mut attempted = Vec::new();
+        let outcome = drain_actions_fifo_with(&queue, |act| {
+            attempted.push(act.uid);
+            let uid = act.uid;
+            async move {
+                if uid == 20 {
+                    Err(ClientError::Network("offline".to_string()))
+                } else {
+                    Ok(())
+                }
+            }
+        })
+        .await;
+
+        assert_eq!(attempted, vec![10, 20]);
+        assert_eq!(outcome.remove_ids, vec!["INBOX_10_100".to_string()]);
+        assert!(outcome.halted_on_transient);
+
+        let remaining: Vec<QueuedAction> = queue
+            .into_iter()
+            .filter(|a| !outcome.remove_ids.contains(&a.id))
+            .collect();
+        let server_msgs = vec![MessageEnvelope {
+            uid: 20,
+            subject: "S".to_string(),
+            sender: "a@b".to_string(),
+            date: "2026-12-11T00:00:00Z".to_string(),
+            is_flagged: false,
+            ..Default::default()
+        }];
+        let merged = reconcile_ui_messages_preserving_pending(
+            "INBOX",
+            "INBOX",
+            &[],
+            &server_msgs,
+            &remaining,
+        )
+        .unwrap();
+        assert!(merged[0].is_flagged);
+    }
+
+    #[tokio::test]
+    async fn fifo_drops_not_found_and_continues() {
+        let queue = vec![
+            QueuedAction {
+                id: "INBOX_1_1".to_string(),
+                uid: 1,
+                mailbox: "INBOX".to_string(),
+                action: ActionType::MarkRead { read: true },
+                created_at_unix: 1,
+            },
+            QueuedAction {
+                id: "INBOX_2_2".to_string(),
+                uid: 2,
+                mailbox: "INBOX".to_string(),
+                action: ActionType::MarkRead { read: true },
+                created_at_unix: 2,
+            },
+        ];
+
+        let mut attempted = Vec::new();
+        let outcome = drain_actions_fifo_with(&queue, |act| {
+            attempted.push(act.uid);
+            let uid = act.uid;
+            async move {
+                if uid == 1 {
+                    Err(ClientError::NotFound)
+                } else {
+                    Ok(())
+                }
+            }
+        })
+        .await;
+
+        assert_eq!(attempted, vec![1, 2]);
+        assert_eq!(
+            outcome.remove_ids,
+            vec!["INBOX_1_1".to_string(), "INBOX_2_2".to_string()]
+        );
+        assert!(!outcome.halted_on_transient);
+    }
+}

@@ -1807,6 +1807,9 @@ impl MailBackend for MaildirBackend {
         std::fs::rename(&file_path, &new_path)
             .map_err(|e| BackendError::Internal(e.to_string()))?;
         Self::invalidate_cache_static(&dir);
+        if let Some(ref store) = self.sqlite_index {
+            let _ = store.update_read_flag(mailbox, uid, read);
+        }
         Ok(())
     }
 
