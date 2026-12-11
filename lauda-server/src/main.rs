@@ -16,53 +16,110 @@ fn resolve_tokens_store(maildir_path: Option<&std::path::PathBuf>) -> Arc<Sqlite
     Arc::new(store)
 }
 
-fn try_handle_cli_command(
-    maildir_path: Option<&std::path::PathBuf>,
-) -> Result<bool, Box<dyn std::error::Error>> {
-    let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(|s| s.as_str()) != Some("create-service-token") {
-        return Ok(false);
+fn next_flag_value(args: &[String], idx: &mut usize, flag: &str) -> Result<String, String> {
+    *idx += 1;
+    args.get(*idx)
+        .cloned()
+        .ok_or_else(|| format!("Valor ausente após {}", flag))
+}
+
+fn run_cli_with_store(
+    args: &[String],
+    store: &SqliteServiceTokenStore,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let Some(cmd) = args.get(1).map(|s| s.as_str()) else {
+        return Ok(None);
+    };
+
+    if !matches!(
+        cmd,
+        "create-service-token" | "list-service-tokens" | "revoke-service-token"
+    ) {
+        return Ok(None);
     }
 
     let mut name: Option<String> = None;
+    let mut id: Option<String> = None;
     let mut scope = ServiceTokenScope::Read;
     let mut expires_days: Option<u64> = None;
     let mut username = "lumen".to_string();
 
     let mut i = 2;
     while i < args.len() {
-        match args[i].as_str() {
-            "--name" => {
-                i += 1;
-                name = args.get(i).cloned();
+        match (cmd, args[i].as_str()) {
+            ("create-service-token", "--name") => {
+                name = Some(next_flag_value(args, &mut i, "--name")?);
             }
-            "--scope" => {
-                i += 1;
-                let raw = args.get(i).ok_or("Valor ausente após --scope")?;
-                scope = raw.parse().map_err(|e: String| e)?;
+            ("create-service-token", "--scope") => {
+                let raw = next_flag_value(args, &mut i, "--scope")?;
+                scope = raw.parse()?;
             }
-            "--expires-days" => {
-                i += 1;
-                let raw = args.get(i).ok_or("Valor ausente após --expires-days")?;
+            ("create-service-token", "--expires-days") => {
+                let raw = next_flag_value(args, &mut i, "--expires-days")?;
                 expires_days = Some(raw.parse()?);
             }
-            "--username" => {
-                i += 1;
-                username = args
-                    .get(i)
-                    .cloned()
-                    .ok_or("Valor ausente após --username")?;
+            ("revoke-service-token", "--id") => {
+                id = Some(next_flag_value(args, &mut i, "--id")?);
             }
-            other => return Err(format!("Argumento desconhecido: {}", other).into()),
+            (_, "--username") => {
+                username = next_flag_value(args, &mut i, "--username")?;
+            }
+            (_, other) => return Err(format!("Argumento desconhecido: {}", other).into()),
         }
         i += 1;
     }
 
-    let name = name.ok_or("--name é obrigatório para create-service-token")?;
+    let output = match cmd {
+        "create-service-token" => {
+            let name = name.ok_or("--name é obrigatório para create-service-token")?;
+            let created = store.create_token(&username, &name, scope, expires_days)?;
+            serde_json::to_string_pretty(&created)?
+        }
+        "list-service-tokens" => {
+            let tokens = store.list_tokens(&username)?;
+            serde_json::to_string_pretty(&tokens)?
+        }
+        "revoke-service-token" => {
+            let token_id = id.ok_or("--id é obrigatório para revoke-service-token")?;
+            let revoked = store.revoke_token(&username, &token_id)?;
+            if !revoked {
+                return Err(format!(
+                    "Token de serviço '{}' não encontrado para '{}'",
+                    token_id, username
+                )
+                .into());
+            }
+            serde_json::to_string_pretty(&serde_json::json!({
+                "revoked": true,
+                "id": token_id,
+                "username": username,
+            }))?
+        }
+        _ => unreachable!(),
+    };
+
+    Ok(Some(output))
+}
+
+fn try_handle_cli_command(
+    maildir_path: Option<&std::path::PathBuf>,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().collect();
+    if !matches!(
+        args.get(1).map(|s| s.as_str()),
+        Some("create-service-token" | "list-service-tokens" | "revoke-service-token")
+    ) {
+        return Ok(false);
+    }
+
     let store = resolve_tokens_store(maildir_path);
-    let created = store.create_token(&username, &name, scope, expires_days)?;
-    println!("{}", serde_json::to_string_pretty(&created)?);
-    Ok(true)
+    match run_cli_with_store(&args, &store)? {
+        Some(output) => {
+            println!("{}", output);
+            Ok(true)
+        }
+        None => Ok(false),
+    }
 }
 
 #[tokio::main]
@@ -176,4 +233,106 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     axum::serve(listener, app).await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_list_and_revoke_service_tokens_lifecycle() {
+        let store = SqliteServiceTokenStore::in_memory().unwrap();
+
+        let no_cmd = run_cli_with_store(&["lauda-server".to_string()], &store).unwrap();
+        assert!(no_cmd.is_none());
+
+        let created_out = run_cli_with_store(
+            &[
+                "lauda-server".to_string(),
+                "create-service-token".to_string(),
+                "--name".to_string(),
+                "blau-teste".to_string(),
+                "--scope".to_string(),
+                "read".to_string(),
+                "--username".to_string(),
+                "hi@lumen.pink".to_string(),
+            ],
+            &store,
+        )
+        .unwrap()
+        .expect("create-service-token deve retornar saída");
+        let created_val: serde_json::Value = serde_json::from_str(&created_out).unwrap();
+        let token_id = created_val["id"].as_str().unwrap().to_string();
+
+        let listed_out = run_cli_with_store(
+            &[
+                "lauda-server".to_string(),
+                "list-service-tokens".to_string(),
+                "--username".to_string(),
+                "hi@lumen.pink".to_string(),
+            ],
+            &store,
+        )
+        .unwrap()
+        .expect("list-service-tokens deve retornar saída");
+        let listed_val: Vec<serde_json::Value> = serde_json::from_str(&listed_out).unwrap();
+        assert_eq!(listed_val.len(), 1);
+        assert_eq!(listed_val[0]["id"], token_id);
+        assert!(listed_val[0].get("token").is_none());
+
+        let revoked_out = run_cli_with_store(
+            &[
+                "lauda-server".to_string(),
+                "revoke-service-token".to_string(),
+                "--id".to_string(),
+                token_id.clone(),
+                "--username".to_string(),
+                "hi@lumen.pink".to_string(),
+            ],
+            &store,
+        )
+        .unwrap()
+        .expect("revoke-service-token deve retornar saída");
+        let revoked_val: serde_json::Value = serde_json::from_str(&revoked_out).unwrap();
+        assert_eq!(revoked_val["revoked"], true);
+        assert_eq!(revoked_val["id"], token_id);
+
+        let listed_after = run_cli_with_store(
+            &[
+                "lauda-server".to_string(),
+                "list-service-tokens".to_string(),
+                "--username".to_string(),
+                "hi@lumen.pink".to_string(),
+            ],
+            &store,
+        )
+        .unwrap()
+        .unwrap();
+        let listed_after_val: Vec<serde_json::Value> = serde_json::from_str(&listed_after).unwrap();
+        assert!(listed_after_val.is_empty());
+
+        let second_revoke = run_cli_with_store(
+            &[
+                "lauda-server".to_string(),
+                "revoke-service-token".to_string(),
+                "--id".to_string(),
+                token_id,
+                "--username".to_string(),
+                "hi@lumen.pink".to_string(),
+            ],
+            &store,
+        );
+        assert!(second_revoke.is_err());
+
+        let missing_id = run_cli_with_store(
+            &[
+                "lauda-server".to_string(),
+                "revoke-service-token".to_string(),
+                "--username".to_string(),
+                "hi@lumen.pink".to_string(),
+            ],
+            &store,
+        );
+        assert!(missing_id.is_err());
+    }
 }
