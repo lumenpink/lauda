@@ -266,7 +266,12 @@ SGVsbG8gTGF1ZGEh\n\
         "3 V1790640297 N2 Ga836741ba900bb6a090600002f3acf59\n200 :1728000001.M999P888.test\n";
     std::fs::write(root.join("dovecot-uidlist"), uidlist_content).unwrap();
 
-    let backend = MaildirBackend::with_smtp_endpoint(root, "127.0.0.1", smtp_port);
+    // Backend hermético (#177): contatos vêm do índice (#179), então a
+    // mensagem precisa estar indexada antes de listar.
+    let backend = std::sync::Arc::new(
+        MaildirBackend::with_smtp_endpoint(root, "127.0.0.1", smtp_port)
+            .with_embedding_provider(lauda_index::DynamicEmbeddingProvider::new_fallback()),
+    );
     backend.add_user("testuser", "senha123");
 
     // 1. Obter detalhes e verificar anexo e CC
@@ -315,7 +320,18 @@ SGVsbG8gTGF1ZGEh\n\
     assert_eq!(archive_after.len(), 1);
     assert_eq!(archive_after[0].subject, "Proposta com Anexo");
 
-    // 5. Listar contatos
+    // 5. Listar contatos (agregados do índice após indexação, #179)
+    backend.clone().start_continuous_indexer(1);
+    let store = backend.sqlite_index().expect("sqlite_index deve existir");
+    let mut indexed = false;
+    for _ in 0..40 {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        if store.indexed_count("Archive") == 1 {
+            indexed = true;
+            break;
+        }
+    }
+    assert!(indexed, "mensagem da Archive deve ser indexada");
     let contacts = backend.list_contacts("testuser").await.unwrap();
     assert_eq!(contacts.len(), 1);
     assert_eq!(contacts[0].email, "remetente@2lp.in");

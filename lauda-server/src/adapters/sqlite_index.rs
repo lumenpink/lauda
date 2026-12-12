@@ -221,6 +221,88 @@ impl SqliteIndexStore {
         .max(0) as usize
     }
 
+    /// Agrega remetentes dos documentos indexados, excluindo as caixas em
+    /// `excluded_mailboxes` (ex.: Sent/Drafts, cujos contatos vêm dos
+    /// destinatários varridos em disco). Retorna
+    /// `(sender, message_count, has_autocrypt)` ordenado por contagem desc;
+    /// `has_autocrypt` é o OR entre as mensagens do remetente
+    /// (`MAX(has_autocrypt)`). GROUP BY no SQLite evita varrer o Maildir
+    /// inteiro (INBOX com dezenas de milhares de arquivos) só para listar
+    /// contatos — ver ticket #179.
+    pub fn aggregate_senders(
+        &self,
+        excluded_mailboxes: &[&str],
+    ) -> Result<Vec<(String, usize, bool)>, rusqlite::Error> {
+        let conn = self.read_conn.lock().unwrap();
+        let placeholders = excluded_mailboxes
+            .iter()
+            .enumerate()
+            .map(|(i, _)| format!("?{}", i + 1))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = if excluded_mailboxes.is_empty() {
+            "SELECT sender, count(*), max(has_autocrypt) FROM indexed_documents \
+             GROUP BY sender ORDER BY count(*) DESC"
+                .to_string()
+        } else {
+            format!(
+                "SELECT sender, count(*), max(has_autocrypt) FROM indexed_documents \
+                 WHERE mailbox NOT IN ({placeholders}) \
+                 GROUP BY sender ORDER BY count(*) DESC"
+            )
+        };
+        let mut stmt = conn.prepare(&sql)?;
+        let params: Vec<&dyn rusqlite::ToSql> = excluded_mailboxes
+            .iter()
+            .map(|m| m as &dyn rusqlite::ToSql)
+            .collect();
+        let rows = stmt.query_map(params.as_slice(), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })?;
+        let mut senders = Vec::new();
+        for row in rows {
+            let (sender, count, has_autocrypt) = row?;
+            senders.push((sender, count.max(0) as usize, has_autocrypt != 0));
+        }
+        Ok(senders)
+    }
+
+    /// Marca `has_autocrypt=1` num documento já indexado (backfill #179).
+    /// Só liga, nunca desliga: seguro rodar concorrente com a indexação.
+    pub fn mark_has_autocrypt(&self, mailbox: &str, uid: u32) -> Result<(), rusqlite::Error> {
+        let conn = self.write_conn.lock().unwrap();
+        conn.execute(
+            "UPDATE indexed_documents SET has_autocrypt = 1 WHERE mailbox = ?1 AND uid = ?2",
+            params![mailbox, uid],
+        )?;
+        Ok(())
+    }
+
+    /// Flag persistida em `index_meta` (ex.: backfill único já concluído).
+    pub fn meta_flag(&self, key: &str) -> bool {
+        let conn = self.read_conn.lock().unwrap();
+        conn.query_row(
+            "SELECT value FROM index_meta WHERE key = ?1",
+            params![key],
+            |r| r.get::<_, String>(0),
+        )
+        .map(|v| v == "1")
+        .unwrap_or(false)
+    }
+
+    pub fn set_meta_flag(&self, key: &str) -> Result<(), rusqlite::Error> {
+        let conn = self.write_conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO index_meta (key, value) VALUES (?1, '1')",
+            params![key],
+        )?;
+        Ok(())
+    }
+
     /// Inicializa as tabelas no modo WAL para alto desempenho e concorrência na conexão de escrita.
     fn init_schema_on_conn(conn: &Arc<Mutex<Connection>>) -> Result<(), rusqlite::Error> {
         let conn = conn.lock().unwrap();
@@ -262,12 +344,19 @@ impl SqliteIndexStore {
             "ALTER TABLE indexed_documents ADD COLUMN in_reply_to TEXT",
             "ALTER TABLE indexed_documents ADD COLUMN references_json TEXT",
             "ALTER TABLE indexed_documents ADD COLUMN thread_id TEXT",
+            // Header Autocrypt type=p do remetente (#179): contatos agregados
+            // do índice preservam has_autocrypt sem varrer o Maildir.
+            "ALTER TABLE indexed_documents ADD COLUMN has_autocrypt INTEGER NOT NULL DEFAULT 0",
         ] {
             let _ = conn.execute(alter_sql, []);
         }
         conn.execute_batch(
             "CREATE INDEX IF NOT EXISTS idx_indexed_docs_thread ON indexed_documents(thread_id);
-             CREATE INDEX IF NOT EXISTS idx_indexed_docs_msgid ON indexed_documents(message_id);",
+             CREATE INDEX IF NOT EXISTS idx_indexed_docs_msgid ON indexed_documents(message_id);
+             CREATE TABLE IF NOT EXISTS index_meta (
+                 key TEXT PRIMARY KEY,
+                 value TEXT NOT NULL
+             );",
         )?;
         Ok(())
     }
@@ -414,6 +503,19 @@ impl SqliteIndexStore {
         doc: &IndexedDoc,
         mtime: i64,
     ) -> Result<(), rusqlite::Error> {
+        self.save_document_full(mailbox, doc, mtime, false)
+    }
+
+    /// Como `save_document`, gravando também se o remetente mandou header
+    /// `Autocrypt` com `type=p` (#179). Variante separada para não mudar a
+    /// assinatura usada pelos testes e chamadores que não têm o dado.
+    pub fn save_document_full(
+        &self,
+        mailbox: &str,
+        doc: &IndexedDoc,
+        mtime: i64,
+        has_autocrypt: bool,
+    ) -> Result<(), rusqlite::Error> {
         let mut conn = self.write_conn.lock().unwrap();
         let terms_json =
             serde_json::to_string(&doc.term_frequencies).unwrap_or_else(|_| "{}".to_string());
@@ -425,8 +527,8 @@ impl SqliteIndexStore {
             "INSERT OR REPLACE INTO indexed_documents (
                 mailbox, uid, mtime, subject, sender, date,
                 is_read, is_flagged, has_attachments, doc_len,
-                terms_json, embeddings_blob
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                terms_json, embeddings_blob, has_autocrypt
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 mailbox,
                 doc.uid,
@@ -440,6 +542,7 @@ impl SqliteIndexStore {
                 doc.doc_len as i64,
                 terms_json,
                 embeddings_blob,
+                if has_autocrypt { 1 } else { 0 },
             ],
         )?;
 

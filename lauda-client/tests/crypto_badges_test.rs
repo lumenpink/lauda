@@ -8,6 +8,7 @@ fn test_envelope_and_message_crypto_metadata() {
         signer_key_id: Some("0x1234567890ABCDEF".to_string()),
         verified_sender: Some("alice@secmail.org".to_string()),
         security_word: Some("SEGREDO_TOP".to_string()),
+        has_autocrypt: false,
     };
 
     let envelope = MessageEnvelope {

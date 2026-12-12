@@ -22,6 +22,9 @@ use crate::domain::ports::{BackendError, MailBackend};
 /// INBOX primeiro; caixas inexistentes em disco são puladas sem erro.
 pub const INDEXED_MAILBOXES: [&str; 6] = ["INBOX", "Sent", "Archive", "Trash", "Junk", "Drafts"];
 
+/// Agregação de contatos: email -> (nome, contagem, has_autocrypt, fingerprint).
+type ContactAggregate = HashMap<String, (Option<String>, usize, bool, Option<String>)>;
+
 /// Backend de correio baseado em armazenamento Maildir real (padrão Dovecot).
 pub struct MaildirBackend {
     base_dir: PathBuf,
@@ -347,6 +350,64 @@ impl MaildirBackend {
         Ok(())
     }
 
+    /// Backfill único de `has_autocrypt` nos documentos indexados antes de
+    /// a coluna existir (#179). Varre os arquivos das caixas indexadas
+    /// parseando só os headers (primeiros 256 KB) e liga a coluna onde há
+    /// header `Autocrypt` com `type=p`, em lotes com respiro entre eles.
+    /// Idempotente: só liga, nunca desliga, e a flag persistida
+    /// `autocrypt_backfill_done` em `index_meta` impede repetir a varredura
+    /// a cada restart depois de concluída. Se o processo cair no meio, a
+    /// próxima subida refaz do início sem dano. Retorna quantos documentos
+    /// foram marcados nesta execução.
+    pub async fn backfill_autocrypt_once(&self) -> usize {
+        use std::io::Read as _;
+        const FLAG: &str = "autocrypt_backfill_done";
+        let Some(ref store) = self.sqlite_index else {
+            return 0;
+        };
+        if store.meta_flag(FLAG) {
+            return 0;
+        }
+        let mut marked = 0usize;
+        for mailbox in INDEXED_MAILBOXES {
+            let Ok(dir) = self.resolve_mailbox_dir(mailbox) else {
+                continue;
+            };
+            let (_, uid_to_prefix) = self.load_uid_maps(&dir);
+            let mut uids: Vec<u32> = uid_to_prefix.keys().copied().collect();
+            uids.sort_unstable();
+            for chunk in uids.chunks(200) {
+                for &uid in chunk {
+                    let Some((path, _, _, _)) = Self::find_message_file_static(&dir, uid) else {
+                        continue;
+                    };
+                    let Ok(file) = std::fs::File::open(&path) else {
+                        continue;
+                    };
+                    let mut bytes = Vec::new();
+                    if file.take(256 * 1024).read_to_end(&mut bytes).is_err() {
+                        continue;
+                    }
+                    if let Some(parsed) = MessageParser::default().parse_headers(&bytes)
+                        && Self::has_autocrypt_header(&parsed)
+                        && store.mark_has_autocrypt(mailbox, uid).is_ok()
+                    {
+                        marked += 1;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+        }
+        let _ = store.set_meta_flag(FLAG);
+        if marked > 0 {
+            tracing::info!(
+                "Backfill Autocrypt concluído: {} documentos marcados",
+                marked
+            );
+        }
+        marked
+    }
+
     /// Dispara o indexador contínuo em segundo plano para manter a base vetorial SQLite
     /// estritamente sincronizada com os e-mails na pasta Maildir em tempo real.
     pub fn start_continuous_indexer(self: Arc<Self>, interval_secs: u64) {
@@ -399,6 +460,16 @@ impl MaildirBackend {
                         err
                     );
                 }
+            }
+
+            // Backfill único do has_autocrypt dos documentos indexados
+            // antes da coluna existir (#179): tarefa separada, em lotes,
+            // sem bloquear o loop de indexação nem a API.
+            {
+                let backend = self.clone();
+                tokio::spawn(async move {
+                    backend.backfill_autocrypt_once().await;
+                });
             }
 
             loop {
@@ -745,6 +816,60 @@ impl MaildirBackend {
         }
     }
 
+    /// Separa "Nome <email>" em (nome, email); sem colchetes, tudo é email.
+    fn parse_name_email(formatted: &str) -> (Option<String>, String) {
+        if formatted.contains('<') && formatted.contains('>') {
+            let parts: Vec<&str> = formatted.split('<').collect();
+            let name = parts[0].trim().to_string();
+            let email = parts[1].trim_matches('>').trim().to_string();
+            (if name.is_empty() { None } else { Some(name) }, email)
+        } else {
+            (None, formatted.to_string())
+        }
+    }
+
+    /// Varre uma caixa em disco agregando contatos no mapa
+    /// email -> (nome, contagem, has_autocrypt, fingerprint).
+    /// Na Sent o contato é o destinatário (`to`); nas demais, o remetente.
+    /// Só deve ser usado em caixas pequenas (Sent/Drafts) ou como fallback
+    /// sem índice: varrer a INBOX inteira estoura o timeout (ticket #179).
+    fn scan_contacts_box(&self, box_name: &str, map: &mut ContactAggregate) {
+        let Ok(dir) = self.resolve_mailbox_dir(box_name) else {
+            return;
+        };
+        for sub in &["cur", "new"] {
+            let sub_dir = dir.join(sub);
+            let Ok(entries) = std::fs::read_dir(sub_dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                if let Ok(bytes) = std::fs::read(&path)
+                    && let Some(parsed) = MessageParser::default().parse_headers(&bytes)
+                {
+                    let addr_opt = if box_name == "Sent" {
+                        parsed.to()
+                    } else {
+                        parsed.from()
+                    };
+                    if let Some(addr) = addr_opt {
+                        let (name, email) = Self::parse_name_email(&Self::format_address(addr));
+                        if !email.is_empty() && email != "Desconhecido" {
+                            let entry = map.entry(email).or_insert((name, 0, false, None));
+                            entry.1 += 1;
+                            if Self::has_autocrypt_header(&parsed) {
+                                entry.2 = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn extract_prefix(filename: &str) -> &str {
         let raw = filename.split(":2,").next().unwrap_or(filename);
         raw.split(',').next().unwrap_or(raw)
@@ -809,8 +934,19 @@ impl MaildirBackend {
         result
     }
 
+    /// Regra histórica do `has_autocrypt` dos contatos: header `Autocrypt`
+    /// presente com `type=p` (chave pública OpenPGP do remetente).
+    fn has_autocrypt_header(parsed: &mail_parser::Message) -> bool {
+        parsed
+            .header("Autocrypt")
+            .and_then(|v| v.as_text())
+            .map(|v| v.contains("type=p"))
+            .unwrap_or(false)
+    }
+
     fn extract_crypto_meta_from_headers(parsed: &mail_parser::Message) -> Option<CryptoMeta> {
         let mut is_encrypted = false;
+        let has_autocrypt = Self::has_autocrypt_header(parsed);
         let mut signature_status = SignatureStatus::None;
         let signer_key_id = None;
         let mut has_crypto_headers = false;
@@ -857,6 +993,7 @@ impl MaildirBackend {
                 signer_key_id,
                 verified_sender: None,
                 security_word: None,
+                has_autocrypt,
             })
         } else {
             None
@@ -1078,6 +1215,7 @@ impl MaildirBackend {
             &subject,
             &sender,
         ));
+        let crypto_meta = Self::extract_crypto_meta_from_headers(&parsed);
 
         let txt_auto = if let Some(html) = parsed.body_html(0) {
             let sliced = truncate_utf8(&html, MAX_INDEX_BODY_BYTES);
@@ -1115,7 +1253,7 @@ impl MaildirBackend {
                 is_flagged,
                 cc,
                 has_attachments,
-                crypto_meta: None,
+                crypto_meta,
                 thread_id,
                 message_id,
                 in_reply_to,
@@ -1195,7 +1333,13 @@ impl MaildirBackend {
                     {
                         Ok(()) => {
                             if let Some(doc) = temp_index.documents().get(&uid) {
-                                let _ = store.save_document(mailbox, doc, 0);
+                                let has_autocrypt = msg
+                                    .envelope
+                                    .crypto_meta
+                                    .as_ref()
+                                    .map(|c| c.has_autocrypt)
+                                    .unwrap_or(false);
+                                let _ = store.save_document_full(mailbox, doc, 0, has_autocrypt);
                                 let tid = msg.envelope.thread_id.as_deref().unwrap_or("");
                                 let _ = store.save_thread_metadata(
                                     mailbox,
@@ -1295,7 +1439,12 @@ impl MaildirBackend {
                             doc_len: 0,
                             segment_embeddings: Vec::new(),
                         };
-                        let _ = store.save_document(box_name, &doc, 0);
+                        let _ = store.save_document_full(
+                            box_name,
+                            &doc,
+                            0,
+                            Self::has_autocrypt_header(&parsed),
+                        );
                         let _ = store.save_thread_metadata(
                             box_name,
                             uid,
@@ -2000,7 +2149,12 @@ impl MailBackend for MaildirBackend {
                     doc_len: 0,
                     segment_embeddings: Vec::new(),
                 };
-                let _ = store.save_document(dest_box, &doc, 0);
+                let _ = store.save_document_full(
+                    dest_box,
+                    &doc,
+                    0,
+                    Self::has_autocrypt_header(&parsed),
+                );
                 let _ = store.save_thread_metadata(
                     dest_box,
                     dest_uid,
@@ -2062,67 +2216,46 @@ impl MailBackend for MaildirBackend {
         &self,
         _username: &str,
     ) -> Result<Vec<lauda_types::ContactInfo>, BackendError> {
-        let mut map: HashMap<String, (Option<String>, usize, bool, Option<String>)> =
-            HashMap::new();
+        let mut map = ContactAggregate::new();
 
-        let boxes = self.list_mailboxes(_username).await.unwrap_or_default();
-        let box_names: Vec<String> = if boxes.is_empty() {
-            vec![
-                "INBOX".to_string(),
-                "Sent".to_string(),
-                "Archive".to_string(),
-            ]
-        } else {
-            boxes.into_iter().map(|b| b.name).collect()
-        };
-
-        for box_name in &box_names {
-            if let Ok(dir) = self.resolve_mailbox_dir(box_name) {
-                for sub in &["cur", "new"] {
-                    let sub_dir = dir.join(sub);
-                    if let Ok(entries) = std::fs::read_dir(sub_dir) {
-                        for entry in entries.flatten() {
-                            let path = entry.path();
-                            if !path.is_file() {
-                                continue;
-                            }
-                            if let Ok(bytes) = std::fs::read(&path)
-                                && let Some(parsed) = MessageParser::default().parse_headers(&bytes)
-                            {
-                                let addr_opt = if *box_name == "Sent" {
-                                    parsed.to()
-                                } else {
-                                    parsed.from()
-                                };
-
-                                if let Some(addr) = addr_opt {
-                                    let formatted = Self::format_address(addr);
-                                    let (name, email) =
-                                        if formatted.contains('<') && formatted.contains('>') {
-                                            let parts: Vec<&str> = formatted.split('<').collect();
-                                            let n = parts[0].trim().to_string();
-                                            let e = parts[1].trim_matches('>').trim().to_string();
-                                            (if n.is_empty() { None } else { Some(n) }, e)
-                                        } else {
-                                            (None, formatted)
-                                        };
-
-                                    if !email.is_empty() && email != "Desconhecido" {
-                                        let entry =
-                                            map.entry(email).or_insert((name, 0, false, None));
-                                        entry.1 += 1;
-                                        if let Some(header_val) = parsed.header("Autocrypt")
-                                            && let Some(val_str) = header_val.as_text()
-                                            && val_str.contains("type=p")
-                                        {
-                                            entry.2 = true;
-                                        }
-                                    }
-                                }
-                            }
-                        }
+        if let Some(ref store) = self.sqlite_index {
+            // Remetentes agregados do índice SQLite (GROUP BY sender), sem
+            // varrer o Maildir: a INBOX tem dezenas de milhares de arquivos
+            // e a varredura estourava o timeout do GET /contacts (#179).
+            // Sent/Drafts ficam fora da agregação porque o contato nelas é
+            // o destinatário, que o índice não guarda; são caixas pequenas
+            // e continuam varridas em disco abaixo.
+            // has_autocrypt vem da coluna do índice (MAX por remetente),
+            // populada na indexação e pelo backfill único dos documentos
+            // antigos; a varredura de Sent/Drafts abaixo faz OR por cima.
+            if let Ok(senders) = store.aggregate_senders(&["Sent", "Drafts"]) {
+                for (sender, count, has_autocrypt) in senders {
+                    let (name, email) = Self::parse_name_email(&sender);
+                    if !email.is_empty() && email != "Desconhecido" {
+                        let entry = map.entry(email).or_insert((name, 0, false, None));
+                        entry.1 += count;
+                        entry.2 |= has_autocrypt;
                     }
                 }
+            }
+            for box_name in ["Sent", "Drafts"] {
+                self.scan_contacts_box(box_name, &mut map);
+            }
+        } else {
+            // Fallback conservador sem índice: varredura antiga de todas as
+            // caixas, comportamento anterior ao #179.
+            let boxes = self.list_mailboxes(_username).await.unwrap_or_default();
+            let box_names: Vec<String> = if boxes.is_empty() {
+                vec![
+                    "INBOX".to_string(),
+                    "Sent".to_string(),
+                    "Archive".to_string(),
+                ]
+            } else {
+                boxes.into_iter().map(|b| b.name).collect()
+            };
+            for box_name in &box_names {
+                self.scan_contacts_box(box_name, &mut map);
             }
         }
 
