@@ -323,3 +323,135 @@ async fn test_service_token_lifecycle_scopes_and_audit() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[tokio::test]
+async fn test_admin_scope_covers_sieve_and_contacts_but_not_token_management() {
+    let backend = setup_backend();
+    let store = SqliteServiceTokenStore::in_memory().unwrap();
+    let app = app_router_with_service_tokens(backend, TEST_SECRET, store.clone());
+    let jwt = login_user(&app).await;
+
+    let created_org = create_token(&app, &jwt, "blau-organiza", ServiceTokenScope::Organize).await;
+    let created_send = create_token(&app, &jwt, "blau-envio", ServiceTokenScope::Send).await;
+    let created_admin = create_token(&app, &jwt, "blau-admin", ServiceTokenScope::Admin).await;
+    assert_eq!(created_admin.scope, ServiceTokenScope::Admin);
+
+    let rules_body = serde_json::json!({
+        "raw_script": "require [\"fileinto\"];\n",
+        "rules": []
+    })
+    .to_string();
+    let sync_body = serde_json::json!({}).to_string();
+
+    async fn status_of(
+        app: &axum::Router,
+        method: &str,
+        uri: &str,
+        token: &str,
+        body: Option<String>,
+    ) -> StatusCode {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {}", token));
+        let body = match body {
+            Some(b) => {
+                builder = builder.header(header::CONTENT_TYPE, "application/json");
+                Body::from(b)
+            }
+            None => Body::empty(),
+        };
+        app.clone()
+            .oneshot(builder.body(body).unwrap())
+            .await
+            .unwrap()
+            .status()
+    }
+
+    // Leitura de regras e contatos: qualquer escopo de servico le (200)
+    for token in [
+        &created_org.token,
+        &created_send.token,
+        &created_admin.token,
+    ] {
+        assert_eq!(
+            status_of(&app, "GET", "/rules", token, None).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            status_of(&app, "GET", "/contacts", token, None).await,
+            StatusCode::OK
+        );
+    }
+
+    // Escrita Sieve e sync de contatos: organize/send 403, admin passa
+    for token in [&created_org.token, &created_send.token] {
+        assert_eq!(
+            status_of(&app, "PUT", "/rules", token, Some(rules_body.clone())).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            status_of(
+                &app,
+                "POST",
+                "/contacts/sync",
+                token,
+                Some(sync_body.clone())
+            )
+            .await,
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(
+        status_of(
+            &app,
+            "PUT",
+            "/rules",
+            &created_admin.token,
+            Some(rules_body.clone())
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
+    // Sem contacts store neste router, admin passa do gate de escopo e cai no 501
+    assert_eq!(
+        status_of(
+            &app,
+            "POST",
+            "/contacts/sync",
+            &created_admin.token,
+            Some(sync_body.clone())
+        )
+        .await,
+        StatusCode::NOT_IMPLEMENTED
+    );
+
+    // Gestao de tokens continua JWT-only, mesmo para admin
+    assert_eq!(
+        status_of(
+            &app,
+            "GET",
+            "/auth/service-tokens",
+            &created_admin.token,
+            None
+        )
+        .await,
+        StatusCode::FORBIDDEN
+    );
+    let create_payload = CreateServiceTokenRequest {
+        name: "escalacao".to_string(),
+        scope: ServiceTokenScope::Admin,
+        expires_in_days: Some(30),
+    };
+    assert_eq!(
+        status_of(
+            &app,
+            "POST",
+            "/auth/service-tokens",
+            &created_admin.token,
+            Some(serde_json::to_string(&create_payload).unwrap())
+        )
+        .await,
+        StatusCode::FORBIDDEN
+    );
+}
