@@ -109,6 +109,10 @@ pub struct CryptoMeta {
     /// Palavra secreta de validação de autenticidade (se configurada no servidor Ishcondidim).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub security_word: Option<String>,
+    /// Header `Autocrypt` com `type=p` presente (chave pública do remetente).
+    /// Omitido na serialização quando falso, para não mudar o payload atual.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_autocrypt: bool,
 }
 
 /// Mensagem completa incluindo envelopes e representações de corpo.
@@ -195,6 +199,7 @@ pub fn clean_ishcondidim_preamble_text(text: &str) -> (String, Option<CryptoMeta
                 signer_key_id,
                 verified_sender,
                 security_word,
+                has_autocrypt: false,
             };
 
             let before = &text[..start_idx];
@@ -310,6 +315,7 @@ pub fn clean_ishcondidim_preamble_html(html: &str) -> (String, Option<CryptoMeta
                     signer_key_id,
                     verified_sender,
                     security_word,
+                    has_autocrypt: false,
                 };
 
                 let before = &html[..start_idx];

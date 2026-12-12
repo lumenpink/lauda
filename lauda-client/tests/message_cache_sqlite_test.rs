@@ -39,6 +39,7 @@ fn test_sqlite_message_cache_lifecycle() {
         signer_key_id: Some("0x123456789".to_string()),
         verified_sender: Some("alice@secmail.org".to_string()),
         security_word: Some("PALAVRA_SECRETA".to_string()),
+        has_autocrypt: false,
     };
 
     let envelopes = vec![

@@ -350,6 +350,64 @@ impl MaildirBackend {
         Ok(())
     }
 
+    /// Backfill único de `has_autocrypt` nos documentos indexados antes de
+    /// a coluna existir (#179). Varre os arquivos das caixas indexadas
+    /// parseando só os headers (primeiros 256 KB) e liga a coluna onde há
+    /// header `Autocrypt` com `type=p`, em lotes com respiro entre eles.
+    /// Idempotente: só liga, nunca desliga, e a flag persistida
+    /// `autocrypt_backfill_done` em `index_meta` impede repetir a varredura
+    /// a cada restart depois de concluída. Se o processo cair no meio, a
+    /// próxima subida refaz do início sem dano. Retorna quantos documentos
+    /// foram marcados nesta execução.
+    pub async fn backfill_autocrypt_once(&self) -> usize {
+        use std::io::Read as _;
+        const FLAG: &str = "autocrypt_backfill_done";
+        let Some(ref store) = self.sqlite_index else {
+            return 0;
+        };
+        if store.meta_flag(FLAG) {
+            return 0;
+        }
+        let mut marked = 0usize;
+        for mailbox in INDEXED_MAILBOXES {
+            let Ok(dir) = self.resolve_mailbox_dir(mailbox) else {
+                continue;
+            };
+            let (_, uid_to_prefix) = self.load_uid_maps(&dir);
+            let mut uids: Vec<u32> = uid_to_prefix.keys().copied().collect();
+            uids.sort_unstable();
+            for chunk in uids.chunks(200) {
+                for &uid in chunk {
+                    let Some((path, _, _, _)) = Self::find_message_file_static(&dir, uid) else {
+                        continue;
+                    };
+                    let Ok(file) = std::fs::File::open(&path) else {
+                        continue;
+                    };
+                    let mut bytes = Vec::new();
+                    if file.take(256 * 1024).read_to_end(&mut bytes).is_err() {
+                        continue;
+                    }
+                    if let Some(parsed) = MessageParser::default().parse_headers(&bytes)
+                        && Self::has_autocrypt_header(&parsed)
+                        && store.mark_has_autocrypt(mailbox, uid).is_ok()
+                    {
+                        marked += 1;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+        }
+        let _ = store.set_meta_flag(FLAG);
+        if marked > 0 {
+            tracing::info!(
+                "Backfill Autocrypt concluído: {} documentos marcados",
+                marked
+            );
+        }
+        marked
+    }
+
     /// Dispara o indexador contínuo em segundo plano para manter a base vetorial SQLite
     /// estritamente sincronizada com os e-mails na pasta Maildir em tempo real.
     pub fn start_continuous_indexer(self: Arc<Self>, interval_secs: u64) {
@@ -402,6 +460,16 @@ impl MaildirBackend {
                         err
                     );
                 }
+            }
+
+            // Backfill único do has_autocrypt dos documentos indexados
+            // antes da coluna existir (#179): tarefa separada, em lotes,
+            // sem bloquear o loop de indexação nem a API.
+            {
+                let backend = self.clone();
+                tokio::spawn(async move {
+                    backend.backfill_autocrypt_once().await;
+                });
             }
 
             loop {
@@ -792,10 +860,7 @@ impl MaildirBackend {
                         if !email.is_empty() && email != "Desconhecido" {
                             let entry = map.entry(email).or_insert((name, 0, false, None));
                             entry.1 += 1;
-                            if let Some(header_val) = parsed.header("Autocrypt")
-                                && let Some(val_str) = header_val.as_text()
-                                && val_str.contains("type=p")
-                            {
+                            if Self::has_autocrypt_header(&parsed) {
                                 entry.2 = true;
                             }
                         }
@@ -869,8 +934,19 @@ impl MaildirBackend {
         result
     }
 
+    /// Regra histórica do `has_autocrypt` dos contatos: header `Autocrypt`
+    /// presente com `type=p` (chave pública OpenPGP do remetente).
+    fn has_autocrypt_header(parsed: &mail_parser::Message) -> bool {
+        parsed
+            .header("Autocrypt")
+            .and_then(|v| v.as_text())
+            .map(|v| v.contains("type=p"))
+            .unwrap_or(false)
+    }
+
     fn extract_crypto_meta_from_headers(parsed: &mail_parser::Message) -> Option<CryptoMeta> {
         let mut is_encrypted = false;
+        let has_autocrypt = Self::has_autocrypt_header(parsed);
         let mut signature_status = SignatureStatus::None;
         let signer_key_id = None;
         let mut has_crypto_headers = false;
@@ -917,6 +993,7 @@ impl MaildirBackend {
                 signer_key_id,
                 verified_sender: None,
                 security_word: None,
+                has_autocrypt,
             })
         } else {
             None
@@ -1138,6 +1215,7 @@ impl MaildirBackend {
             &subject,
             &sender,
         ));
+        let crypto_meta = Self::extract_crypto_meta_from_headers(&parsed);
 
         let txt_auto = if let Some(html) = parsed.body_html(0) {
             let sliced = truncate_utf8(&html, MAX_INDEX_BODY_BYTES);
@@ -1175,7 +1253,7 @@ impl MaildirBackend {
                 is_flagged,
                 cc,
                 has_attachments,
-                crypto_meta: None,
+                crypto_meta,
                 thread_id,
                 message_id,
                 in_reply_to,
@@ -1255,7 +1333,13 @@ impl MaildirBackend {
                     {
                         Ok(()) => {
                             if let Some(doc) = temp_index.documents().get(&uid) {
-                                let _ = store.save_document(mailbox, doc, 0);
+                                let has_autocrypt = msg
+                                    .envelope
+                                    .crypto_meta
+                                    .as_ref()
+                                    .map(|c| c.has_autocrypt)
+                                    .unwrap_or(false);
+                                let _ = store.save_document_full(mailbox, doc, 0, has_autocrypt);
                                 let tid = msg.envelope.thread_id.as_deref().unwrap_or("");
                                 let _ = store.save_thread_metadata(
                                     mailbox,
@@ -1355,7 +1439,12 @@ impl MaildirBackend {
                             doc_len: 0,
                             segment_embeddings: Vec::new(),
                         };
-                        let _ = store.save_document(box_name, &doc, 0);
+                        let _ = store.save_document_full(
+                            box_name,
+                            &doc,
+                            0,
+                            Self::has_autocrypt_header(&parsed),
+                        );
                         let _ = store.save_thread_metadata(
                             box_name,
                             uid,
@@ -2060,7 +2149,12 @@ impl MailBackend for MaildirBackend {
                     doc_len: 0,
                     segment_embeddings: Vec::new(),
                 };
-                let _ = store.save_document(dest_box, &doc, 0);
+                let _ = store.save_document_full(
+                    dest_box,
+                    &doc,
+                    0,
+                    Self::has_autocrypt_header(&parsed),
+                );
                 let _ = store.save_thread_metadata(
                     dest_box,
                     dest_uid,
@@ -2131,15 +2225,16 @@ impl MailBackend for MaildirBackend {
             // Sent/Drafts ficam fora da agregação porque o contato nelas é
             // o destinatário, que o índice não guarda; são caixas pequenas
             // e continuam varridas em disco abaixo.
-            // Perda registrada: has_autocrypt não existe no índice, então
-            // contatos vindos só dele retornam false; quem também aparece
-            // na varredura de Sent/Drafts mantém o valor detectado em disco.
+            // has_autocrypt vem da coluna do índice (MAX por remetente),
+            // populada na indexação e pelo backfill único dos documentos
+            // antigos; a varredura de Sent/Drafts abaixo faz OR por cima.
             if let Ok(senders) = store.aggregate_senders(&["Sent", "Drafts"]) {
-                for (sender, count) in senders {
+                for (sender, count, has_autocrypt) in senders {
                     let (name, email) = Self::parse_name_email(&sender);
                     if !email.is_empty() && email != "Desconhecido" {
                         let entry = map.entry(email).or_insert((name, 0, false, None));
                         entry.1 += count;
+                        entry.2 |= has_autocrypt;
                     }
                 }
             }
