@@ -141,8 +141,11 @@ jobs:
             echo "version=${TAG_VER}" >> $GITHUB_OUTPUT
             echo "channel=stable" >> $GITHUB_OUTPUT
           else
-            if [[ "$RAW_VER" == *"-dev."* ]]; then
+            if [[ "$RAW_VER" == *".${COMMIT_HASH}" ]]; then
               NIGHTLY_VER="${RAW_VER}"
+            elif [[ "$RAW_VER" == *"-dev."* ]]; then
+              DEV_PREFIX="${RAW_VER%%+*}"
+              NIGHTLY_VER="${DEV_PREFIX}+${DATE_TAG}.${COMMIT_HASH}"
             else
               NIGHTLY_VER="${RAW_VER}-dev.${DATE_TAG}.${COMMIT_HASH}"
             fi
