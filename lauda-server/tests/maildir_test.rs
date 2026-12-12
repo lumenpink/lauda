@@ -679,7 +679,11 @@ async fn test_maildir_search_does_not_perform_blocking_reconcile() {
     let uidlist = "3 V1728000000 N100 Gabcdef\n100 :1728000001.M123P456.test\n";
     std::fs::write(root.join("dovecot-uidlist"), uidlist).unwrap();
 
-    let backend = MaildirBackend::new(root);
+    // Hermético (ticket #177): provedor determinístico injetado, para a busca
+    // híbrida não resolver o provedor neural via Ollama e estourar o orçamento
+    // de tempo sondando um serviço externo.
+    let backend = MaildirBackend::new(root)
+        .with_embedding_provider(lauda_index::DynamicEmbeddingProvider::new_fallback());
     backend.add_user("lumen", "senha123");
 
     // A busca NÃO deve depender de reconciliação síncrona nem travar quando não indexada
