@@ -8,6 +8,15 @@ use lauda_server::adapters::maildir::MaildirBackend;
 use lauda_server::adapters::sqlite_index::SqliteIndexStore;
 use lauda_server::domain::ports::MailBackend;
 
+/// Backend hermético: provedor determinístico injetado, sem depender de
+/// Ollama externo nem de variáveis de ambiente globais (ticket #177).
+fn backend_hermetico(base_dir: &std::path::Path) -> Arc<MaildirBackend> {
+    Arc::new(
+        MaildirBackend::new(base_dir)
+            .with_embedding_provider(lauda_index::DynamicEmbeddingProvider::new_fallback()),
+    )
+}
+
 #[test]
 fn test_reconcile_mailbox_orders_pending_uids_descending() {
     let temp = tempdir().expect("tempdir");
@@ -50,7 +59,7 @@ async fn test_maildir_continuous_indexer_syncs_automatically() {
     fs::write(cur_dir.join("101.mail.test:2,S"), raw_msg_101).expect("write msg 101");
     fs::write(cur_dir.join("102.mail.test:2,S"), raw_msg_102).expect("write msg 102");
 
-    let backend = Arc::new(MaildirBackend::new(&base_dir));
+    let backend = backend_hermetico(&base_dir);
 
     // Antes de iniciar o indexador, o SQLite não tem nenhum documento
     let store = backend.sqlite_index().expect("sqlite_index deve existir");
@@ -93,7 +102,7 @@ async fn test_maildir_delete_message_removes_from_sqlite_index_immediately() {
     let raw_msg_301 = "From: deletar@2lp.in\r\nTo: hi@lumen.pink\r\nSubject: Mensagem Para Deletar\r\nDate: Mon, 9 Nov 2026 12:00:00 -0300\r\n\r\nTexto de teste para exclusao.";
     fs::write(cur_dir.join("301.mail.test:2,S"), raw_msg_301).expect("write msg 301");
 
-    let backend = Arc::new(MaildirBackend::new(&base_dir));
+    let backend = backend_hermetico(&base_dir);
     let store = backend.sqlite_index().expect("sqlite_index");
 
     // Sincroniza indexando a mensagem 301
@@ -138,7 +147,7 @@ async fn test_continuous_indexer_idempotent_multiple_calls() {
     let raw_msg_401 = "From: teste401@2lp.in\r\nTo: hi@lumen.pink\r\nSubject: Teste 401\r\nDate: Mon, 9 Nov 2026 12:00:00 -0300\r\n\r\nTexto 401";
     fs::write(cur_dir.join("401.mail.test:2,S"), raw_msg_401).expect("write msg 401");
 
-    let backend = Arc::new(MaildirBackend::new(&base_dir));
+    let backend = backend_hermetico(&base_dir);
 
     // Múltiplas chamadas devem ser idempotentes e seguras concorrentemente
     backend.clone().start_continuous_indexer(1);
@@ -175,7 +184,7 @@ async fn test_maildir_move_message_removes_from_source_sqlite_index_immediately(
     let raw_msg_501 = "From: mover@2lp.in\r\nTo: hi@lumen.pink\r\nSubject: Mover Mensagem\r\nDate: Mon, 9 Nov 2026 12:00:00 -0300\r\n\r\nTexto para movimentacao";
     fs::write(cur_dir.join("501.mail.test:2,S"), raw_msg_501).expect("write msg 501");
 
-    let backend = Arc::new(MaildirBackend::new(&base_dir));
+    let backend = backend_hermetico(&base_dir);
     let store = backend.sqlite_index().expect("sqlite_index");
 
     backend.clone().start_continuous_indexer(1);

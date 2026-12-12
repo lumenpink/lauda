@@ -205,7 +205,11 @@ async fn test_maildir_inotify_triggers_websocket_event() {
     std::fs::create_dir_all(&cur_dir).expect("criar cur");
     std::fs::create_dir_all(&new_dir).expect("criar new");
 
-    let backend = Arc::new(lauda_server::adapters::MaildirBackend::new(&maildir_path));
+    // Provedor determinístico injetado: teste hermético, sem Ollama externo (#177)
+    let backend = Arc::new(
+        lauda_server::adapters::MaildirBackend::new(&maildir_path)
+            .with_embedding_provider(lauda_index::DynamicEmbeddingProvider::new_fallback()),
+    );
     backend.add_user("lumen", "senha123");
 
     let (events_tx, _) = tokio::sync::broadcast::channel(128);
@@ -295,7 +299,11 @@ async fn test_external_flag_rename_triggers_websocket_event() {
     let initial_file = cur_dir.join("101.mail.host:2,");
     std::fs::write(&initial_file, raw_msg).expect("gravar inicial");
 
-    let backend = Arc::new(lauda_server::adapters::MaildirBackend::new(&maildir_path));
+    // Provedor determinístico injetado: teste hermético, sem Ollama externo (#177)
+    let backend = Arc::new(
+        lauda_server::adapters::MaildirBackend::new(&maildir_path)
+            .with_embedding_provider(lauda_index::DynamicEmbeddingProvider::new_fallback()),
+    );
     backend.add_user("lumen", "senha123");
     // Popula o SQLite previamente para que o UID 101 já esteja indexado
     backend
