@@ -22,6 +22,9 @@ use crate::domain::ports::{BackendError, MailBackend};
 /// INBOX primeiro; caixas inexistentes em disco são puladas sem erro.
 pub const INDEXED_MAILBOXES: [&str; 6] = ["INBOX", "Sent", "Archive", "Trash", "Junk", "Drafts"];
 
+/// Agregação de contatos: email -> (nome, contagem, has_autocrypt, fingerprint).
+type ContactAggregate = HashMap<String, (Option<String>, usize, bool, Option<String>)>;
+
 /// Backend de correio baseado em armazenamento Maildir real (padrão Dovecot).
 pub struct MaildirBackend {
     base_dir: PathBuf,
@@ -740,6 +743,63 @@ impl MaildirBackend {
                     }
                 } else {
                     "Desconhecido".to_string()
+                }
+            }
+        }
+    }
+
+    /// Separa "Nome <email>" em (nome, email); sem colchetes, tudo é email.
+    fn parse_name_email(formatted: &str) -> (Option<String>, String) {
+        if formatted.contains('<') && formatted.contains('>') {
+            let parts: Vec<&str> = formatted.split('<').collect();
+            let name = parts[0].trim().to_string();
+            let email = parts[1].trim_matches('>').trim().to_string();
+            (if name.is_empty() { None } else { Some(name) }, email)
+        } else {
+            (None, formatted.to_string())
+        }
+    }
+
+    /// Varre uma caixa em disco agregando contatos no mapa
+    /// email -> (nome, contagem, has_autocrypt, fingerprint).
+    /// Na Sent o contato é o destinatário (`to`); nas demais, o remetente.
+    /// Só deve ser usado em caixas pequenas (Sent/Drafts) ou como fallback
+    /// sem índice: varrer a INBOX inteira estoura o timeout (ticket #179).
+    fn scan_contacts_box(&self, box_name: &str, map: &mut ContactAggregate) {
+        let Ok(dir) = self.resolve_mailbox_dir(box_name) else {
+            return;
+        };
+        for sub in &["cur", "new"] {
+            let sub_dir = dir.join(sub);
+            let Ok(entries) = std::fs::read_dir(sub_dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                if let Ok(bytes) = std::fs::read(&path)
+                    && let Some(parsed) = MessageParser::default().parse_headers(&bytes)
+                {
+                    let addr_opt = if box_name == "Sent" {
+                        parsed.to()
+                    } else {
+                        parsed.from()
+                    };
+                    if let Some(addr) = addr_opt {
+                        let (name, email) = Self::parse_name_email(&Self::format_address(addr));
+                        if !email.is_empty() && email != "Desconhecido" {
+                            let entry = map.entry(email).or_insert((name, 0, false, None));
+                            entry.1 += 1;
+                            if let Some(header_val) = parsed.header("Autocrypt")
+                                && let Some(val_str) = header_val.as_text()
+                                && val_str.contains("type=p")
+                            {
+                                entry.2 = true;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2062,67 +2122,45 @@ impl MailBackend for MaildirBackend {
         &self,
         _username: &str,
     ) -> Result<Vec<lauda_types::ContactInfo>, BackendError> {
-        let mut map: HashMap<String, (Option<String>, usize, bool, Option<String>)> =
-            HashMap::new();
+        let mut map = ContactAggregate::new();
 
-        let boxes = self.list_mailboxes(_username).await.unwrap_or_default();
-        let box_names: Vec<String> = if boxes.is_empty() {
-            vec![
-                "INBOX".to_string(),
-                "Sent".to_string(),
-                "Archive".to_string(),
-            ]
-        } else {
-            boxes.into_iter().map(|b| b.name).collect()
-        };
-
-        for box_name in &box_names {
-            if let Ok(dir) = self.resolve_mailbox_dir(box_name) {
-                for sub in &["cur", "new"] {
-                    let sub_dir = dir.join(sub);
-                    if let Ok(entries) = std::fs::read_dir(sub_dir) {
-                        for entry in entries.flatten() {
-                            let path = entry.path();
-                            if !path.is_file() {
-                                continue;
-                            }
-                            if let Ok(bytes) = std::fs::read(&path)
-                                && let Some(parsed) = MessageParser::default().parse_headers(&bytes)
-                            {
-                                let addr_opt = if *box_name == "Sent" {
-                                    parsed.to()
-                                } else {
-                                    parsed.from()
-                                };
-
-                                if let Some(addr) = addr_opt {
-                                    let formatted = Self::format_address(addr);
-                                    let (name, email) =
-                                        if formatted.contains('<') && formatted.contains('>') {
-                                            let parts: Vec<&str> = formatted.split('<').collect();
-                                            let n = parts[0].trim().to_string();
-                                            let e = parts[1].trim_matches('>').trim().to_string();
-                                            (if n.is_empty() { None } else { Some(n) }, e)
-                                        } else {
-                                            (None, formatted)
-                                        };
-
-                                    if !email.is_empty() && email != "Desconhecido" {
-                                        let entry =
-                                            map.entry(email).or_insert((name, 0, false, None));
-                                        entry.1 += 1;
-                                        if let Some(header_val) = parsed.header("Autocrypt")
-                                            && let Some(val_str) = header_val.as_text()
-                                            && val_str.contains("type=p")
-                                        {
-                                            entry.2 = true;
-                                        }
-                                    }
-                                }
-                            }
-                        }
+        if let Some(ref store) = self.sqlite_index {
+            // Remetentes agregados do índice SQLite (GROUP BY sender), sem
+            // varrer o Maildir: a INBOX tem dezenas de milhares de arquivos
+            // e a varredura estourava o timeout do GET /contacts (#179).
+            // Sent/Drafts ficam fora da agregação porque o contato nelas é
+            // o destinatário, que o índice não guarda; são caixas pequenas
+            // e continuam varridas em disco abaixo.
+            // Perda registrada: has_autocrypt não existe no índice, então
+            // contatos vindos só dele retornam false; quem também aparece
+            // na varredura de Sent/Drafts mantém o valor detectado em disco.
+            if let Ok(senders) = store.aggregate_senders(&["Sent", "Drafts"]) {
+                for (sender, count) in senders {
+                    let (name, email) = Self::parse_name_email(&sender);
+                    if !email.is_empty() && email != "Desconhecido" {
+                        let entry = map.entry(email).or_insert((name, 0, false, None));
+                        entry.1 += count;
                     }
                 }
+            }
+            for box_name in ["Sent", "Drafts"] {
+                self.scan_contacts_box(box_name, &mut map);
+            }
+        } else {
+            // Fallback conservador sem índice: varredura antiga de todas as
+            // caixas, comportamento anterior ao #179.
+            let boxes = self.list_mailboxes(_username).await.unwrap_or_default();
+            let box_names: Vec<String> = if boxes.is_empty() {
+                vec![
+                    "INBOX".to_string(),
+                    "Sent".to_string(),
+                    "Archive".to_string(),
+                ]
+            } else {
+                boxes.into_iter().map(|b| b.name).collect()
+            };
+            for box_name in &box_names {
+                self.scan_contacts_box(box_name, &mut map);
             }
         }
 

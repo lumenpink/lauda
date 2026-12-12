@@ -221,6 +221,50 @@ impl SqliteIndexStore {
         .max(0) as usize
     }
 
+    /// Agrega remetentes dos documentos indexados, excluindo as caixas em
+    /// `excluded_mailboxes` (ex.: Sent/Drafts, cujos contatos vêm dos
+    /// destinatários varridos em disco). Retorna `(sender, message_count)`
+    /// ordenado por contagem desc. GROUP BY no SQLite evita varrer o
+    /// Maildir inteiro (INBOX com dezenas de milhares de arquivos) só para
+    /// listar contatos — ver ticket #179.
+    pub fn aggregate_senders(
+        &self,
+        excluded_mailboxes: &[&str],
+    ) -> Result<Vec<(String, usize)>, rusqlite::Error> {
+        let conn = self.read_conn.lock().unwrap();
+        let placeholders = excluded_mailboxes
+            .iter()
+            .enumerate()
+            .map(|(i, _)| format!("?{}", i + 1))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = if excluded_mailboxes.is_empty() {
+            "SELECT sender, count(*) FROM indexed_documents \
+             GROUP BY sender ORDER BY count(*) DESC"
+                .to_string()
+        } else {
+            format!(
+                "SELECT sender, count(*) FROM indexed_documents \
+                 WHERE mailbox NOT IN ({placeholders}) \
+                 GROUP BY sender ORDER BY count(*) DESC"
+            )
+        };
+        let mut stmt = conn.prepare(&sql)?;
+        let params: Vec<&dyn rusqlite::ToSql> = excluded_mailboxes
+            .iter()
+            .map(|m| m as &dyn rusqlite::ToSql)
+            .collect();
+        let rows = stmt.query_map(params.as_slice(), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })?;
+        let mut senders = Vec::new();
+        for row in rows {
+            let (sender, count) = row?;
+            senders.push((sender, count.max(0) as usize));
+        }
+        Ok(senders)
+    }
+
     /// Inicializa as tabelas no modo WAL para alto desempenho e concorrência na conexão de escrita.
     fn init_schema_on_conn(conn: &Arc<Mutex<Connection>>) -> Result<(), rusqlite::Error> {
         let conn = conn.lock().unwrap();
