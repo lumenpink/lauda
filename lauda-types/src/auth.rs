@@ -39,6 +39,9 @@ pub enum ServiceTokenScope {
     Read,
     Organize,
     Send,
+    /// Abrange todos os escopos, incluindo Sieve e sincronizacao de contatos.
+    /// Gestao de tokens continua restrita ao JWT da conta principal.
+    Admin,
 }
 
 impl ServiceTokenScope {
@@ -52,6 +55,7 @@ impl ServiceTokenScope {
             ServiceTokenScope::Read => "read",
             ServiceTokenScope::Organize => "organize",
             ServiceTokenScope::Send => "send",
+            ServiceTokenScope::Admin => "admin",
         }
     }
 }
@@ -70,6 +74,7 @@ impl std::str::FromStr for ServiceTokenScope {
             "read" => Ok(ServiceTokenScope::Read),
             "organize" => Ok(ServiceTokenScope::Organize),
             "send" => Ok(ServiceTokenScope::Send),
+            "admin" => Ok(ServiceTokenScope::Admin),
             other => Err(format!("Escopo inválido: '{}'", other)),
         }
     }

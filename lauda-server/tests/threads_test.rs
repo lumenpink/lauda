@@ -244,3 +244,65 @@ async fn test_threads_grouping_backfill_move_and_chained_reply() {
         Some("<reply-2@2lp.in>")
     );
 }
+
+#[tokio::test]
+async fn test_get_thread_finds_sent_only_thread_when_inbox_indexed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path();
+    for sub in ["cur", "new", "tmp"] {
+        fs::create_dir_all(base.join(sub)).unwrap();
+    }
+    let inbox_eml = "From: alice@2lp.in\nTo: lumen@2lp.in\nSubject: Caixa de entrada\nMessage-ID: <inbox-1@2lp.in>\nDate: Mon, 01 Dec 2026 10:00:00 +0000\n\nMensagem da INBOX.\n";
+    fs::write(base.join("cur/1001.mail:2,S"), inbox_eml).unwrap();
+    fs::write(
+        base.join("dovecot-uidlist"),
+        "3 V1700000000 N1002\n1001 :1001.mail\n",
+    )
+    .unwrap();
+
+    let backend = Arc::new(MaildirBackend::new(base));
+    backend.add_user("lumen", "senha123");
+    // Indexa a INBOX (indice nao vazio, como em producao)
+    backend.sync_all_mailboxes_once().await;
+
+    // Mensagem so na Sent, gravada depois da indexacao: fora do indice
+    let sent_dir = base.join(".Sent");
+    let sent_eml = "From: lumen@2lp.in\nTo: bob@2lp.in\nSubject: So na Sent\nMessage-ID: <sent-1@2lp.in>\nDate: Mon, 01 Dec 2026 12:00:00 +0000\n\nMensagem enviada.\n";
+    fs::write(sent_dir.join("cur/2001.mail:2,S"), sent_eml).unwrap();
+    fs::write(
+        sent_dir.join("dovecot-uidlist"),
+        "3 V1700000000 N2002\n2001 :2001.mail\n",
+    )
+    .unwrap();
+
+    let app = app_router(backend, TEST_SECRET);
+    let jwt = login(&app).await;
+
+    let list_req = Request::builder()
+        .method("GET")
+        .uri("/messages?box=Sent")
+        .header(header::AUTHORIZATION, format!("Bearer {}", jwt))
+        .body(Body::empty())
+        .unwrap();
+    let list_resp = app.clone().oneshot(list_req).await.unwrap();
+    assert_eq!(list_resp.status(), StatusCode::OK);
+    let envs: Vec<MessageEnvelope> =
+        serde_json::from_slice(&list_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(envs.len(), 1);
+    let tid = envs[0].thread_id.clone().expect("thread_id na Sent");
+
+    let thread_req = Request::builder()
+        .method("GET")
+        .uri(format!("/threads/{}", tid))
+        .header(header::AUTHORIZATION, format!("Bearer {}", jwt))
+        .body(Body::empty())
+        .unwrap();
+    let thread_resp = app.clone().oneshot(thread_req).await.unwrap();
+    assert_eq!(thread_resp.status(), StatusCode::OK);
+    let detail: ThreadDetail =
+        serde_json::from_slice(&thread_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(detail.messages.len(), 1);
+    assert_eq!(detail.messages[0].mailbox, "Sent");
+    assert_eq!(detail.messages[0].message.envelope.subject, "So na Sent");
+}

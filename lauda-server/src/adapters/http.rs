@@ -769,7 +769,7 @@ async fn list_contacts_handler(
     State(state): State<AppState>,
     auth: AuthUser,
 ) -> Result<Json<Vec<ContactInfo>>, (StatusCode, String)> {
-    auth.require_user_jwt()?;
+    auth.require_scope(ServiceTokenScope::Read)?;
     let contacts = state
         .backend
         .list_contacts(&auth.username)
@@ -783,7 +783,7 @@ async fn sync_contacts_handler(
     auth: AuthUser,
     Json(payload): Json<lauda_types::contact::ContactSyncRequest>,
 ) -> Result<Json<lauda_types::contact::ContactSyncResponse>, (StatusCode, String)> {
-    auth.require_user_jwt()?;
+    auth.require_scope(ServiceTokenScope::Admin)?;
     let store = state.contacts_store.as_ref().ok_or((
         StatusCode::NOT_IMPLEMENTED,
         "Contacts store não configurado".to_string(),
@@ -798,7 +798,7 @@ async fn get_rules_handler(
     State(state): State<AppState>,
     auth: AuthUser,
 ) -> Result<Json<lauda_types::sieve::SieveScriptBundle>, (StatusCode, String)> {
-    auth.require_user_jwt()?;
+    auth.require_scope(ServiceTokenScope::Read)?;
     let script = state
         .backend
         .get_sieve_script(&auth.username)
@@ -816,7 +816,7 @@ async fn put_rules_handler(
     auth: AuthUser,
     Json(payload): Json<lauda_types::sieve::SieveScriptBundle>,
 ) -> Result<StatusCode, (StatusCode, String)> {
-    auth.require_user_jwt()?;
+    auth.require_scope(ServiceTokenScope::Admin)?;
     let script = if payload.raw_script.trim().is_empty() {
         lauda_types::sieve::generate_sieve_script(&payload.rules)
     } else {

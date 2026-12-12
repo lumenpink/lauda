@@ -18,6 +18,10 @@ use mail_parser::{Address, MessageParser, MimeHeaders};
 use crate::adapters::sqlite_index::SqliteIndexStore;
 use crate::domain::ports::{BackendError, MailBackend};
 
+/// Caixas padrão mantidas no índice SQLite pelo indexador contínuo e pelo watcher.
+/// INBOX primeiro; caixas inexistentes em disco são puladas sem erro.
+pub const INDEXED_MAILBOXES: [&str; 6] = ["INBOX", "Sent", "Archive", "Trash", "Junk", "Drafts"];
+
 /// Backend de correio baseado em armazenamento Maildir real (padrão Dovecot).
 pub struct MaildirBackend {
     base_dir: PathBuf,
@@ -370,8 +374,7 @@ impl MaildirBackend {
             }
 
             loop {
-                let mailboxes = vec!["INBOX".to_string()];
-                for mailbox in &mailboxes {
+                for mailbox in INDEXED_MAILBOXES {
                     if let Ok(dir) = self.resolve_mailbox_dir(mailbox) {
                         let (_, uid_to_prefix) = self.load_uid_maps(&dir);
                         let active_uids: HashSet<u32> = uid_to_prefix.keys().copied().collect();
@@ -485,8 +488,7 @@ impl MaildirBackend {
                     _ = &mut debounce_timer, if pending_event => {
                         pending_event = false;
                         tracing::debug!("Alteração no Maildir detectada via inotify. Executando reconciliação...");
-                        let mailboxes = vec!["INBOX".to_string()];
-                        for mailbox in &mailboxes {
+                        for mailbox in INDEXED_MAILBOXES {
                             if let Ok(dir) = self.resolve_mailbox_dir(mailbox) {
                                 let (_, uid_to_prefix) = self.load_uid_maps(&dir);
                                 let active_uids: HashSet<u32> = uid_to_prefix.keys().copied().collect();
@@ -1721,14 +1723,21 @@ impl MailBackend for MaildirBackend {
             }
         }
 
-        // Fallback em disco apenas quando o índice está ausente ou ainda vazio
-        let index_empty = self
-            .sqlite_index
-            .as_ref()
-            .map(|s| s.indexed_count("INBOX") == 0)
-            .unwrap_or(true);
-        if items.is_empty() && index_empty {
-            for box_name in ["INBOX", "Sent", "Archive", "Trash", "Junk"] {
+        // Fallback em disco quando o índice não conhece a thread (ex.: mensagem
+        // só na Sent ainda não indexada). Caixas pequenas primeiro; a INBOX só é
+        // varrida se não estiver indexada, para não escanear dezenas de milhares
+        // de envelopes em toda thread inexistente.
+        if items.is_empty() {
+            let inbox_indexed = self
+                .sqlite_index
+                .as_ref()
+                .map(|s| s.indexed_count("INBOX") > 0)
+                .unwrap_or(false);
+            let mut fallback_boxes: Vec<&str> = vec!["Sent", "Archive", "Trash", "Junk", "Drafts"];
+            if !inbox_indexed {
+                fallback_boxes.push("INBOX");
+            }
+            for box_name in fallback_boxes {
                 if let Ok(envs) = self.list_messages(username, box_name, None, None).await {
                     for env in envs {
                         if env.thread_id.as_deref() == Some(thread_id)
