@@ -317,6 +317,22 @@ impl MaildirBackend {
         }
     }
 
+    /// Injeta um provedor de embeddings já construído, dispensando a resolução
+    /// via Ollama (`resolve_embedding_provider`) na indexação, na busca híbrida
+    /// e no purge de dimensões da inicialização do indexador contínuo.
+    ///
+    /// Pensado para testes herméticos/offline, ex.:
+    /// `MaildirBackend::new(dir).with_embedding_provider(DynamicEmbeddingProvider::new_fallback())`.
+    /// Em produção, sem injeção, o comportamento segue o mesmo: sem provedor
+    /// neural disponível, as mensagens ficam pendentes, sem vetores sintéticos.
+    pub fn with_embedding_provider(
+        mut self,
+        provider: lauda_index::DynamicEmbeddingProvider,
+    ) -> Self {
+        self.cached_provider = Arc::new(tokio::sync::Mutex::new(Some(Arc::new(provider))));
+        self
+    }
+
     pub fn sqlite_index(&self) -> Option<&SqliteIndexStore> {
         self.sqlite_index.as_ref()
     }
@@ -351,17 +367,29 @@ impl MaildirBackend {
                 interval_secs
             );
 
-            match crate::adapters::embedding_provider::resolve_embedding_provider() {
-                Ok(startup_provider) => {
+            // Dimensão esperada do índice: provedor injetado/cache quando presente
+            // (testes herméticos, sem sondar Ollama); senão resolve o neural.
+            let cached_dim = self
+                .cached_provider
+                .lock()
+                .await
+                .as_ref()
+                .map(|p| p.embedding_dim());
+            let startup_dim = match cached_dim {
+                Some(dim) => Ok(dim),
+                None => crate::adapters::embedding_provider::resolve_embedding_provider()
+                    .map(|p| p.embedding_dim()),
+            };
+            match startup_dim {
+                Ok(expected_dim) => {
                     if let Some(ref store) = self.sqlite_index
-                        && let Ok(purged) =
-                            store.purge_mismatched_dimensions(startup_provider.embedding_dim())
+                        && let Ok(purged) = store.purge_mismatched_dimensions(expected_dim)
                         && purged > 0
                     {
                         tracing::info!(
                             "Expurgados {} documentos com dimensão divergente (esperado: {}d); reindexação agendada",
                             purged,
-                            startup_provider.embedding_dim()
+                            expected_dim
                         );
                     }
                 }
@@ -2143,10 +2171,17 @@ impl MailBackend for MaildirBackend {
                 });
             }
 
-            // Busca híbrida (BM25 + Cosseno Urupema) direta do índice SQLite em sub-segundo
-            let ranked = store.search_hybrid(mailbox, query, 50).map_err(|e| {
-                BackendError::Internal(format!("Erro na busca híbrida SQLite: {}", e))
-            })?;
+            // Busca híbrida (BM25 + Cosseno Urupema) direta do índice SQLite em sub-segundo.
+            // Com provedor injetado/cache (testes herméticos), usa ele em vez de
+            // resolver o neural via Ollama; sem injeção, caminho de produção igual.
+            let cached_provider = self.cached_provider.lock().await.clone();
+            let ranked = match cached_provider {
+                Some(provider) => {
+                    store.search_hybrid_with_provider(mailbox, query, 50, provider.as_ref())
+                }
+                None => store.search_hybrid(mailbox, query, 50),
+            }
+            .map_err(|e| BackendError::Internal(format!("Erro na busca híbrida SQLite: {}", e)))?;
 
             Ok(SearchResult {
                 messages: ranked,
