@@ -206,3 +206,180 @@ async fn test_send_message_cleans_sent_file_on_dispatch_failure() {
         );
     }
 }
+
+// --- #182: despacho autenticado (STARTTLS + SASL) ---
+
+use lauda_server::adapters::maildir::{SmtpConfig, dispatch_smtp};
+use std::sync::{Arc, Mutex};
+
+/// Mock SMTP que anuncia AUTH PLAIN, registra os comandos recebidos e
+/// responde ao AUTH com o código dado. Não anuncia STARTTLS.
+async fn run_mock_smtp_auth_server(
+    listener: TcpListener,
+    auth_reply: &'static str,
+    commands: Arc<Mutex<Vec<String>>>,
+) {
+    if let Ok((mut socket, _)) = listener.accept().await {
+        tokio::spawn(async move {
+            let (reader, mut writer) = socket.split();
+            let mut reader = BufReader::new(reader);
+            let mut line = String::new();
+            writer
+                .write_all(b"220 mock.smtp.local ESMTP Mock\r\n")
+                .await
+                .unwrap();
+            while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+                let trimmed = line.trim().to_string();
+                commands.lock().unwrap().push(trimmed.clone());
+                if trimmed.starts_with("EHLO") || trimmed.starts_with("HELO") {
+                    writer
+                        .write_all(b"250-mock.smtp.local\r\n250 AUTH PLAIN LOGIN\r\n")
+                        .await
+                        .unwrap();
+                } else if trimmed.starts_with("AUTH PLAIN") {
+                    writer.write_all(auth_reply.as_bytes()).await.unwrap();
+                } else if trimmed.starts_with("MAIL FROM:") {
+                    writer.write_all(b"250 2.1.0 Sender OK\r\n").await.unwrap();
+                } else if trimmed.starts_with("RCPT TO:") {
+                    writer
+                        .write_all(b"250 2.1.5 Recipient OK\r\n")
+                        .await
+                        .unwrap();
+                } else if trimmed == "DATA" {
+                    writer
+                        .write_all(b"354 Start mail input; end with <CRLF>.<CRLF>\r\n")
+                        .await
+                        .unwrap();
+                    let mut data_line = String::new();
+                    while reader.read_line(&mut data_line).await.unwrap_or(0) > 0 {
+                        if data_line.trim() == "." {
+                            break;
+                        }
+                        data_line.clear();
+                    }
+                    writer
+                        .write_all(b"250 2.0.0 OK: message queued\r\n")
+                        .await
+                        .unwrap();
+                } else if trimmed == "QUIT" {
+                    writer.write_all(b"221 2.0.0 Bye\r\n").await.unwrap();
+                    break;
+                } else {
+                    writer
+                        .write_all(b"500 5.5.1 Unrecognized command\r\n")
+                        .await
+                        .unwrap();
+                }
+                line.clear();
+            }
+        });
+    }
+}
+
+fn auth_config(port: u16, starttls: bool) -> SmtpConfig {
+    SmtpConfig {
+        host: "127.0.0.1".to_string(),
+        port,
+        username: Some("hi@lumen.pink".to_string()),
+        password: Some("segredo-de-teste".to_string()),
+        starttls,
+        tls_server_name: None,
+    }
+}
+
+#[tokio::test]
+async fn test_smtp_dispatch_auth_plain_success() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    tokio::spawn(run_mock_smtp_auth_server(
+        listener,
+        "235 2.7.0 Authentication successful\r\n",
+        commands.clone(),
+    ));
+
+    let recipients = vec!["dest@example.test".to_string()];
+    let raw = "From: hi@lumen.pink\r\nTo: dest@example.test\r\nSubject: Test\r\n\r\nCorpo";
+    // STARTTLS desligado explicitamente: o mock é texto puro.
+    let res = dispatch_smtp(&auth_config(port, false), "hi@lumen.pink", &recipients, raw).await;
+    assert!(res.is_ok(), "Despacho autenticado deve suceder: {:?}", res);
+
+    let cmds = commands.lock().unwrap().clone();
+    let auth_idx = cmds
+        .iter()
+        .position(|c| c.starts_with("AUTH PLAIN"))
+        .expect("AUTH PLAIN deve ser enviado");
+    let mail_idx = cmds
+        .iter()
+        .position(|c| c.starts_with("MAIL FROM:"))
+        .expect("MAIL FROM deve ser enviado");
+    assert!(
+        auth_idx < mail_idx,
+        "AUTH deve vir antes do MAIL FROM: {:?}",
+        cmds
+    );
+    let encoded = cmds[auth_idx]
+        .strip_prefix("AUTH PLAIN ")
+        .expect("AUTH PLAIN deve levar a credencial inline");
+    let decoded = STANDARD.decode(encoded).unwrap();
+    assert_eq!(decoded, b"\0hi@lumen.pink\0segredo-de-teste");
+}
+
+#[tokio::test]
+async fn test_smtp_dispatch_auth_rejected_aborts() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    tokio::spawn(run_mock_smtp_auth_server(
+        listener,
+        "535 5.7.8 Authentication credentials invalid\r\n",
+        commands.clone(),
+    ));
+
+    let recipients = vec!["dest@example.test".to_string()];
+    let raw = "From: hi@lumen.pink\r\nTo: dest@example.test\r\nSubject: Test\r\n\r\nCorpo";
+    let res = dispatch_smtp(&auth_config(port, false), "hi@lumen.pink", &recipients, raw).await;
+    let err = res.expect_err("AUTH recusado deve abortar o despacho");
+    assert!(err.contains("535"), "Erro deve conter 535: {}", err);
+    assert!(
+        !err.contains("segredo-de-teste"),
+        "Erro nunca pode vazar a senha: {}",
+        err
+    );
+    let cmds = commands.lock().unwrap().clone();
+    assert!(
+        !cmds.iter().any(|c| c.starts_with("MAIL FROM:")),
+        "MAIL FROM não pode ser enviado após AUTH recusado: {:?}",
+        cmds
+    );
+}
+
+#[tokio::test]
+async fn test_smtp_dispatch_starttls_required_but_not_advertised_aborts() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    tokio::spawn(run_mock_smtp_auth_server(
+        listener,
+        "235 2.7.0 Authentication successful\r\n",
+        commands.clone(),
+    ));
+
+    let recipients = vec!["dest@example.test".to_string()];
+    let raw = "From: hi@lumen.pink\r\nTo: dest@example.test\r\nSubject: Test\r\n\r\nCorpo";
+    // STARTTLS exigido, mas o mock não anuncia a extensão: falha fechada.
+    let res = dispatch_smtp(&auth_config(port, true), "hi@lumen.pink", &recipients, raw).await;
+    let err = res.expect_err("Sem STARTTLS anunciado deve abortar");
+    assert!(
+        err.contains("STARTTLS"),
+        "Erro deve citar STARTTLS: {}",
+        err
+    );
+    let cmds = commands.lock().unwrap().clone();
+    assert!(
+        !cmds.iter().any(|c| c.starts_with("AUTH")),
+        "Credencial nunca pode sair sem o TLS exigido: {:?}",
+        cmds
+    );
+}

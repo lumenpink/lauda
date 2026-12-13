@@ -30,8 +30,7 @@ pub struct MaildirBackend {
     base_dir: PathBuf,
     users: RwLock<HashMap<String, String>>, // username -> password
     sqlite_index: Option<SqliteIndexStore>,
-    smtp_host: String,
-    smtp_port: u16,
+    smtp: SmtpConfig,
     indexing_active: Arc<AtomicBool>,
     watcher_active: Arc<AtomicBool>,
     sent_drafts: RwLock<HashSet<String>>,
@@ -123,7 +122,78 @@ pub fn normalize_smtp_data(raw: &str) -> String {
     out
 }
 
-/// Envia e-mail diretamente via conexão TCP SMTP pura (RFC 5321).
+/// Configuração do despacho SMTP (#182).
+///
+/// Sem `username`, o despacho é o histórico: SMTP puro sem autenticação,
+/// suficiente para entrega interna. Com `username`, o Postfix exige SASL
+/// para relay externo, então o diálogo passa a exigir STARTTLS (salvo
+/// desligamento explícito) e AUTH PLAIN antes do MAIL FROM, com falha
+/// fechada: nunca cai para texto puro nem vaza a senha em erro.
+#[derive(Clone)]
+pub struct SmtpConfig {
+    pub host: String,
+    pub port: u16,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    /// Exigir STARTTLS antes de autenticar/enviar.
+    pub starttls: bool,
+    /// Nome esperado no certificado TLS quando difere do host TCP
+    /// (ex.: conectar em `mailserver` validando `mail.lohn.in`).
+    pub tls_server_name: Option<String>,
+}
+
+impl SmtpConfig {
+    /// Endpoint simples sem autenticação (testes e entrega interna).
+    pub fn plain(host: impl Into<String>, port: u16) -> Self {
+        Self {
+            host: host.into(),
+            port,
+            username: None,
+            password: None,
+            starttls: false,
+            tls_server_name: None,
+        }
+    }
+
+    /// Lê a configuração das variáveis `LAUDA_SMTP_*`. Com username
+    /// configurado, STARTTLS é exigido salvo `LAUDA_SMTP_STARTTLS`
+    /// explicitamente falso (`0`/`false`/`no`/`off`).
+    pub fn from_env() -> Self {
+        let host = std::env::var("LAUDA_SMTP_HOST").unwrap_or_else(|_| "mailserver".to_string());
+        let port: u16 = std::env::var("LAUDA_SMTP_PORT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(25);
+        let username = std::env::var("LAUDA_SMTP_USERNAME")
+            .ok()
+            .filter(|u| !u.trim().is_empty());
+        let password = std::env::var("LAUDA_SMTP_PASSWORD")
+            .ok()
+            .filter(|p| !p.is_empty());
+        let starttls = match std::env::var("LAUDA_SMTP_STARTTLS") {
+            Ok(v) => !matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "0" | "false" | "no" | "off"
+            ),
+            Err(_) => username.is_some(),
+        };
+        let tls_server_name = std::env::var("LAUDA_SMTP_TLS_SERVER_NAME")
+            .ok()
+            .filter(|n| !n.trim().is_empty());
+        Self {
+            host,
+            port,
+            username,
+            password,
+            starttls,
+            tls_server_name,
+        }
+    }
+}
+
+/// Envia e-mail via SMTP puro sem autenticação (RFC 5321).
+/// Mantido para entrega interna e testes; relay externo pede
+/// [`dispatch_smtp`] com credenciais (#182).
 pub async fn dispatch_smtp_raw(
     host: &str,
     port: u16,
@@ -131,8 +201,24 @@ pub async fn dispatch_smtp_raw(
     recipients: &[String],
     raw_email: &str,
 ) -> Result<(), String> {
-    use std::time::Duration;
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    dispatch_smtp(
+        &SmtpConfig::plain(host, port),
+        sender,
+        recipients,
+        raw_email,
+    )
+    .await
+}
+
+/// Envia e-mail via SMTP conforme a configuração: com username, exige
+/// STARTTLS (se configurado) e AUTH PLAIN antes do MAIL FROM.
+pub async fn dispatch_smtp(
+    config: &SmtpConfig,
+    sender: &str,
+    recipients: &[String],
+    raw_email: &str,
+) -> Result<(), String> {
+    use tokio::io::BufReader;
     use tokio::net::TcpStream;
 
     let clean_sender = extract_clean_email(sender);
@@ -142,104 +228,217 @@ pub async fn dispatch_smtp_raw(
     if recipients.is_empty() {
         return Err("Lista de destinatários vazia".to_string());
     }
+    if config.username.is_some() && config.password.is_none() {
+        return Err(
+            "LAUDA_SMTP_USERNAME configurado sem LAUDA_SMTP_PASSWORD: despacho recusado"
+                .to_string(),
+        );
+    }
 
-    let addr = format!("{}:{}", host, port);
-    let connect_fut = TcpStream::connect(&addr);
-    let stream = tokio::time::timeout(Duration::from_secs(10), connect_fut)
+    let addr = format!("{}:{}", config.host, config.port);
+    let stream = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect(&addr))
         .await
         .map_err(|_| format!("Timeout ao conectar ao servidor SMTP em {}", addr))?
         .map_err(|e| format!("Falha de conexão ao servidor SMTP em {}: {}", addr, e))?;
 
-    let (reader, mut writer) = stream.into_split();
-    let mut reader = BufReader::new(reader);
-
-    async fn read_reply<R: AsyncBufReadExt + Unpin>(
-        reader: &mut R,
-        expected_prefix: &[&str],
-    ) -> Result<String, String> {
-        let mut full_reply = String::new();
-        let mut line = String::new();
-        loop {
-            line.clear();
-            let n = tokio::time::timeout(Duration::from_secs(10), reader.read_line(&mut line))
-                .await
-                .map_err(|_| "Timeout lendo resposta SMTP".to_string())?
-                .map_err(|e| format!("Erro lendo resposta SMTP: {}", e))?;
-
-            if n == 0 {
-                return Err("Conexão fechada prematuramente pelo servidor SMTP".to_string());
+    if config.starttls {
+        // Fase em texto puro só até o STARTTLS; credencial nenhuma sai aqui.
+        let mut stream = stream;
+        let extensions = {
+            let (reader, mut writer) = tokio::io::split(&mut stream);
+            let mut reader = BufReader::new(reader);
+            smtp_read_reply(&mut reader, &["220"]).await?;
+            let extensions = smtp_ehlo(&mut reader, &mut writer).await?;
+            if !extensions.to_ascii_uppercase().contains("STARTTLS") {
+                return Err(
+                    "STARTTLS exigido mas não anunciado pelo servidor SMTP: despacho recusado"
+                        .to_string(),
+                );
             }
-
-            full_reply.push_str(&line);
-            if line.len() >= 4 && line.as_bytes()[3] == b' ' {
-                break;
-            }
-            if line.len() == 3 {
-                break;
-            }
-        }
-
-        let code = if full_reply.len() >= 3 {
-            &full_reply[..3]
-        } else {
-            ""
+            smtp_send_line(&mut writer, "STARTTLS").await?;
+            smtp_read_reply(&mut reader, &["220"]).await?;
+            extensions
         };
+        let _ = extensions;
 
-        if !expected_prefix.iter().any(|&p| code.starts_with(p)) {
-            return Err(format!(
-                "Erro SMTP (esperado {:?}): {}",
-                expected_prefix,
-                full_reply.trim()
-            ));
+        let tls_stream = smtp_starttls(config, stream).await?;
+        let (reader, mut writer) = tokio::io::split(tls_stream);
+        let mut reader = BufReader::new(reader);
+        let extensions = smtp_ehlo(&mut reader, &mut writer).await?;
+        smtp_dialogue(
+            &mut reader,
+            &mut writer,
+            config,
+            &extensions,
+            &clean_sender,
+            recipients,
+            raw_email,
+        )
+        .await
+    } else {
+        let (reader, mut writer) = tokio::io::split(stream);
+        let mut reader = BufReader::new(reader);
+        smtp_read_reply(&mut reader, &["220"]).await?;
+        let extensions = smtp_ehlo(&mut reader, &mut writer).await?;
+        smtp_dialogue(
+            &mut reader,
+            &mut writer,
+            config,
+            &extensions,
+            &clean_sender,
+            recipients,
+            raw_email,
+        )
+        .await
+    }
+}
+
+/// Sobe o TLS sobre a conexão já negociada, verificando o certificado
+/// contra as raízes webpki e o nome esperado.
+async fn smtp_starttls(
+    config: &SmtpConfig,
+    stream: tokio::net::TcpStream,
+) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>, String> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let tls_config = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(tls_config));
+    let server_name_str = config
+        .tls_server_name
+        .clone()
+        .unwrap_or_else(|| config.host.clone());
+    let server_name =
+        rustls::pki_types::ServerName::try_from(server_name_str.clone()).map_err(|_| {
+            format!(
+                "Nome TLS inválido para o servidor SMTP: {}",
+                server_name_str
+            )
+        })?;
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        connector.connect(server_name, stream),
+    )
+    .await
+    .map_err(|_| "Timeout no handshake STARTTLS com o servidor SMTP".to_string())?
+    .map_err(|e| format!("Falha no STARTTLS com o servidor SMTP: {}", e))
+}
+
+async fn smtp_send_line<W: tokio::io::AsyncWrite + Unpin>(
+    writer: &mut W,
+    line: &str,
+) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+    writer
+        .write_all(line.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    writer.write_all(b"\r\n").await.map_err(|e| e.to_string())?;
+    writer.flush().await.map_err(|e| e.to_string())
+}
+
+async fn smtp_read_reply<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    expected_prefix: &[&str],
+) -> Result<String, String> {
+    use tokio::io::AsyncBufReadExt;
+    let mut full_reply = String::new();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = tokio::time::timeout(Duration::from_secs(10), reader.read_line(&mut line))
+            .await
+            .map_err(|_| "Timeout lendo resposta SMTP".to_string())?
+            .map_err(|e| format!("Erro lendo resposta SMTP: {}", e))?;
+        if n == 0 {
+            return Err("Conexão fechada prematuramente pelo servidor SMTP".to_string());
         }
+        full_reply.push_str(&line);
+        if line.len() >= 4 && line.as_bytes()[3] == b' ' {
+            break;
+        }
+        if line.len() == 3 {
+            break;
+        }
+    }
+    let code = if full_reply.len() >= 3 {
+        &full_reply[..3]
+    } else {
+        ""
+    };
+    if !expected_prefix.iter().any(|&p| code.starts_with(p)) {
+        return Err(format!(
+            "Erro SMTP (esperado {:?}): {}",
+            expected_prefix,
+            full_reply.trim()
+        ));
+    }
+    Ok(full_reply)
+}
 
-        Ok(full_reply)
+/// EHLO e devolve as extensões anunciadas (resposta completa).
+async fn smtp_ehlo<R: tokio::io::AsyncBufRead + Unpin, W: tokio::io::AsyncWrite + Unpin>(
+    reader: &mut R,
+    writer: &mut W,
+) -> Result<String, String> {
+    smtp_send_line(writer, "EHLO localhost").await?;
+    smtp_read_reply(reader, &["250"]).await
+}
+
+/// AUTH (se configurado), MAIL FROM, RCPT TO, DATA e QUIT sobre uma
+/// conexão já saudada (e já em TLS, quando exigido).
+async fn smtp_dialogue<R: tokio::io::AsyncBufRead + Unpin, W: tokio::io::AsyncWrite + Unpin>(
+    reader: &mut R,
+    writer: &mut W,
+    config: &SmtpConfig,
+    extensions: &str,
+    clean_sender: &str,
+    recipients: &[String],
+    raw_email: &str,
+) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+
+    if let Some(username) = &config.username {
+        let password = config.password.as_deref().unwrap_or_default();
+        let upper = extensions.to_ascii_uppercase();
+        let auth_advertised = upper
+            .lines()
+            .any(|l| l.contains("AUTH") && l.split_whitespace().any(|t| t == "PLAIN"));
+        if !auth_advertised {
+            return Err(
+                "Servidor SMTP não anuncia AUTH PLAIN: despacho autenticado recusado".to_string(),
+            );
+        }
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let credential = STANDARD.encode(format!("\0{}\0{}", username, password));
+        smtp_send_line(writer, &format!("AUTH PLAIN {}", credential)).await?;
+        // 235 direto ou 334 pedindo a credencial numa segunda linha.
+        match smtp_read_reply(reader, &["235", "334"]).await {
+            Ok(reply) if reply.starts_with("334") => {
+                smtp_send_line(writer, &credential).await?;
+                smtp_read_reply(reader, &["235"]).await?;
+            }
+            Ok(_) => {}
+            Err(e) => return Err(e),
+        }
     }
 
-    // 1. Banner
-    read_reply(&mut reader, &["220"]).await?;
+    smtp_send_line(writer, &format!("MAIL FROM:<{}>", clean_sender)).await?;
+    smtp_read_reply(reader, &["250"]).await?;
 
-    // 2. EHLO
-    writer
-        .write_all(b"EHLO localhost\r\n")
-        .await
-        .map_err(|e| e.to_string())?;
-    writer.flush().await.map_err(|e| e.to_string())?;
-    read_reply(&mut reader, &["250"]).await?;
-
-    // 3. MAIL FROM
-    let mail_from = format!("MAIL FROM:<{}>\r\n", clean_sender);
-    writer
-        .write_all(mail_from.as_bytes())
-        .await
-        .map_err(|e| e.to_string())?;
-    writer.flush().await.map_err(|e| e.to_string())?;
-    read_reply(&mut reader, &["250"]).await?;
-
-    // 4. RCPT TO
     for rcpt in recipients {
         let clean_rcpt = extract_clean_email(rcpt);
         if clean_rcpt.is_empty() {
             continue;
         }
-        let rcpt_to = format!("RCPT TO:<{}>\r\n", clean_rcpt);
-        writer
-            .write_all(rcpt_to.as_bytes())
-            .await
-            .map_err(|e| e.to_string())?;
-        writer.flush().await.map_err(|e| e.to_string())?;
-        read_reply(&mut reader, &["250", "251"]).await?;
+        smtp_send_line(writer, &format!("RCPT TO:<{}>", clean_rcpt)).await?;
+        smtp_read_reply(reader, &["250", "251"]).await?;
     }
 
-    // 5. DATA
-    writer
-        .write_all(b"DATA\r\n")
-        .await
-        .map_err(|e| e.to_string())?;
-    writer.flush().await.map_err(|e| e.to_string())?;
-    read_reply(&mut reader, &["354"]).await?;
+    smtp_send_line(writer, "DATA").await?;
+    smtp_read_reply(reader, &["354"]).await?;
 
-    // 6. Envio dos dados normalizados + finalizador . CRLF
     let normalized = normalize_smtp_data(raw_email);
     writer
         .write_all(normalized.as_bytes())
@@ -250,12 +449,9 @@ pub async fn dispatch_smtp_raw(
         .await
         .map_err(|e| e.to_string())?;
     writer.flush().await.map_err(|e| e.to_string())?;
-    read_reply(&mut reader, &["250"]).await?;
+    smtp_read_reply(reader, &["250"]).await?;
 
-    // 7. QUIT
-    let _ = writer.write_all(b"QUIT\r\n").await;
-    let _ = writer.flush().await;
-
+    let _ = smtp_send_line(writer, "QUIT").await;
     Ok(())
 }
 
@@ -277,18 +473,12 @@ impl MaildirBackend {
         Self::ensure_standard_mailboxes(&dir);
         let db_path = dir.join(".lauda_index.db");
         let sqlite_index = SqliteIndexStore::open(&db_path).ok();
-        let smtp_host =
-            std::env::var("LAUDA_SMTP_HOST").unwrap_or_else(|_| "mailserver".to_string());
-        let smtp_port: u16 = std::env::var("LAUDA_SMTP_PORT")
-            .ok()
-            .and_then(|p| p.parse().ok())
-            .unwrap_or(25);
+        let smtp = SmtpConfig::from_env();
         Self {
             base_dir: dir,
             users: RwLock::new(HashMap::new()),
             sqlite_index,
-            smtp_host,
-            smtp_port,
+            smtp,
             indexing_active: Arc::new(AtomicBool::new(false)),
             watcher_active: Arc::new(AtomicBool::new(false)),
             sent_drafts: RwLock::new(HashSet::new()),
@@ -310,8 +500,7 @@ impl MaildirBackend {
             base_dir: dir,
             users: RwLock::new(HashMap::new()),
             sqlite_index,
-            smtp_host: smtp_host.into(),
-            smtp_port,
+            smtp: SmtpConfig::plain(smtp_host, smtp_port),
             indexing_active: Arc::new(AtomicBool::new(false)),
             watcher_active: Arc::new(AtomicBool::new(false)),
             sent_drafts: RwLock::new(HashSet::new()),
@@ -1026,14 +1215,7 @@ impl MaildirBackend {
             return Ok(());
         }
 
-        dispatch_smtp_raw(
-            &self.smtp_host,
-            self.smtp_port,
-            sender,
-            recipients,
-            raw_email,
-        )
-        .await
+        dispatch_smtp(&self.smtp, sender, recipients, raw_email).await
     }
 
     /// Analisa bytes RFC 5322 e constrói a estrutura Message do Lauda.
