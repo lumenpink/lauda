@@ -123,9 +123,10 @@ jobs:
         run: |
           mkdir -p "$HOME/.cargo"
           printf '[registries.gambi]\nindex = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"\n' > "$HOME/.cargo/config.toml"
-          if [ -n "${{ secrets.GAMBI_2LP_IN_TOKEN }}" ]; then
-            printf '[registries.gambi]\ntoken = "${{ secrets.GAMBI_2LP_IN_TOKEN }}"\n' > "$HOME/.cargo/credentials.toml"
-          fi
+          # Ticket #187: sem credentials.toml com token. O registro da
+          # Gambi e auth-required: false para download, e este job nao faz
+          # cargo publish; a publicacao de artefatos usa o cccp com o token
+          # do env do job, sem passar por credencial do cargo.
 
       - name: "Determine Version & Release Metadata"
         id: meta
