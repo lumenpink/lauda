@@ -126,8 +126,6 @@ fn try_handle_cli_command(
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
 
-    let jwt_secret = std::env::var("LAUDA_JWT_SECRET")
-        .unwrap_or_else(|_| "lauda_default_development_secret_change_in_prod".to_string());
     let listen_addr =
         std::env::var("LAUDA_LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:8432".to_string());
 
@@ -145,6 +143,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if try_handle_cli_command(maildir_path.as_ref())? {
         return Ok(());
     }
+
+    // Falha fechada (ticket #186): sem LAUDA_JWT_SECRET válido o servidor
+    // recusa subir, em vez de assinar tokens com um literal conhecido.
+    // Os comandos de CLI acima não usam JWT e não exigem o segredo.
+    let jwt_secret = match lauda_server::config::jwt_secret_from_env() {
+        Ok(secret) => secret,
+        Err(err) => {
+            eprintln!("lauda-server: {err}");
+            std::process::exit(1);
+        }
+    };
 
     let tokens_store = resolve_tokens_store(maildir_path.as_ref());
     let (events_tx, _) = tokio::sync::broadcast::channel(128);
