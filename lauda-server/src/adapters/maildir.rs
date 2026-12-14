@@ -2834,10 +2834,9 @@ impl MailBackend for MaildirBackend {
                             }
                         }
                     } else if let Some(b) = present.iter().find(|b| b.eq_ignore_ascii_case(target))
+                        && !selected.contains(b)
                     {
-                        if !selected.contains(b) {
-                            selected.push(b);
-                        }
+                        selected.push(b);
                     }
                 }
                 selected
