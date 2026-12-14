@@ -6,7 +6,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lauda_types::{CreatedServiceTokenResponse, ServiceTokenInfo, ServiceTokenScope};
 use rand::RngCore;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 
 /// Prefixo identificador de tokens de serviço do Lauda.
@@ -19,6 +19,28 @@ pub struct VerifiedServiceToken {
     pub id: String,
     pub username: String,
     pub scope: ServiceTokenScope,
+}
+
+/// Desfecho detalhado da verificação de um token de serviço.
+///
+/// `verify_token` colapsa todos os desfechos negativos em `None` — o cliente
+/// recebe sempre o mesmo 401, sem saber se o token não existe, foi revogado,
+/// expirou ou se a consulta à base falhou (ticket #190: o 401 era silencioso
+/// e indistinguível de "base errada/vazia"). Este enum existe para o servidor
+/// distinguir os casos internamente e registrar em log os erros de base, sem
+/// mudar a resposta externa.
+#[derive(Debug)]
+pub enum TokenVerifyOutcome {
+    /// Token válido; carrega a identidade autenticada.
+    Valid(VerifiedServiceToken),
+    /// Nenhum token com esse hash na base (ou prefixo inválido).
+    NotFound,
+    /// Token encontrado, mas revogado.
+    Revoked,
+    /// Token encontrado, mas expirado.
+    Expired,
+    /// Erro ao consultar a base (só a mensagem do erro, sem dados do token).
+    DatabaseError(String),
 }
 
 /// Registro de auditoria de uso de token de serviço (sem dados sensíveis do e-mail).
@@ -164,39 +186,92 @@ impl SqliteServiceTokenStore {
         })
     }
 
+    /// Conta quantos tokens de serviço estão ativos (não revogados) na base.
+    ///
+    /// Usado no log de subida do servidor (ticket #190) para registrar o que a
+    /// base aberta enxerga, sem expor nenhum dado de token.
+    pub fn count_active_tokens(&self) -> Result<u64, rusqlite::Error> {
+        let conn = self.conn.lock().unwrap();
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM service_tokens WHERE revoked = 0",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(count.max(0) as u64)
+    }
+
     /// Valida um token de serviço pelo hash SHA-256, checando revogação e expiração.
     pub fn verify_token(&self, raw_token: &str) -> Option<VerifiedServiceToken> {
+        match self.verify_token_detailed(raw_token) {
+            TokenVerifyOutcome::Valid(verified) => Some(verified),
+            TokenVerifyOutcome::DatabaseError(message) => {
+                // Ticket #190: erro de base não pode ser silencioso — sem este
+                // log, ele é indistinguível de "token inexistente" (401).
+                // A resposta ao cliente segue sendo o mesmo 401 genérico.
+                tracing::error!(
+                    "lauda-server: erro ao verificar token de serviço contra a base: {}",
+                    message
+                );
+                None
+            }
+            TokenVerifyOutcome::NotFound
+            | TokenVerifyOutcome::Revoked
+            | TokenVerifyOutcome::Expired => None,
+        }
+    }
+
+    /// Como `verify_token`, mas distinguindo o desfecho (ver `TokenVerifyOutcome`).
+    pub fn verify_token_detailed(&self, raw_token: &str) -> TokenVerifyOutcome {
         if !raw_token.starts_with(SERVICE_TOKEN_PREFIX) {
-            return None;
+            return TokenVerifyOutcome::NotFound;
         }
 
         let token_hash = Self::hash_token(raw_token);
         let now = Self::now_secs();
         let conn = self.conn.lock().unwrap();
 
-        let row: Option<(String, String, String, i64, i64)> = conn
-            .query_row(
-                "SELECT id, username, scope, expires_at, revoked
-                 FROM service_tokens
-                 WHERE token_hash = ?1",
-                params![token_hash],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-            )
-            .optional()
-            .ok()?;
+        let row = match conn.query_row(
+            "SELECT id, username, scope, expires_at, revoked
+             FROM service_tokens
+             WHERE token_hash = ?1",
+            params![token_hash],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            },
+        ) {
+            Ok(row) => row,
+            Err(rusqlite::Error::QueryReturnedNoRows) => return TokenVerifyOutcome::NotFound,
+            Err(e) => return TokenVerifyOutcome::DatabaseError(e.to_string()),
+        };
 
-        let (id, username, scope_str, expires_at, revoked) = row?;
-        if revoked != 0 || (now as i64) >= expires_at {
-            return None;
+        let (id, username, scope_str, expires_at, revoked) = row;
+        if revoked != 0 {
+            return TokenVerifyOutcome::Revoked;
+        }
+        if (now as i64) >= expires_at {
+            return TokenVerifyOutcome::Expired;
         }
 
-        let scope: ServiceTokenScope = scope_str.parse().ok()?;
+        let scope: ServiceTokenScope = match scope_str.parse() {
+            Ok(scope) => scope,
+            Err(_) => {
+                return TokenVerifyOutcome::DatabaseError(
+                    "escopo de token inválido armazenado na base".to_string(),
+                );
+            }
+        };
         let _ = conn.execute(
             "UPDATE service_tokens SET last_used_at = ?1 WHERE id = ?2",
             params![now as i64, id],
         );
 
-        Some(VerifiedServiceToken {
+        TokenVerifyOutcome::Valid(VerifiedServiceToken {
             id,
             username,
             scope,
@@ -278,5 +353,108 @@ impl SqliteServiceTokenStore {
             })
         })?;
         rows.collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn count_active_tokens_reflects_creates_and_revokes() {
+        let store = SqliteServiceTokenStore::in_memory().unwrap();
+        assert_eq!(store.count_active_tokens().unwrap(), 0);
+
+        let a = store
+            .create_token("lumen", "a", ServiceTokenScope::Read, None)
+            .unwrap();
+        store
+            .create_token("lumen", "b", ServiceTokenScope::Admin, None)
+            .unwrap();
+        assert_eq!(store.count_active_tokens().unwrap(), 2);
+
+        assert!(store.revoke_token("lumen", &a.id).unwrap());
+        assert_eq!(store.count_active_tokens().unwrap(), 1);
+    }
+
+    #[test]
+    fn verify_token_detailed_distinguishes_outcomes() {
+        let store = SqliteServiceTokenStore::in_memory().unwrap();
+        let created = store
+            .create_token("lumen", "ok", ServiceTokenScope::Read, None)
+            .unwrap();
+
+        // Válido.
+        match store.verify_token_detailed(&created.token) {
+            TokenVerifyOutcome::Valid(verified) => {
+                assert_eq!(verified.id, created.id);
+                assert_eq!(verified.username, "lumen");
+            }
+            other => panic!("esperado Valid, veio {:?}", other),
+        }
+
+        // Inexistente (prefixo certo, hash sem correspondência) e sem prefixo.
+        assert!(matches!(
+            store.verify_token_detailed("lauda_svc_inexistente"),
+            TokenVerifyOutcome::NotFound
+        ));
+        assert!(matches!(
+            store.verify_token_detailed("outro-formato"),
+            TokenVerifyOutcome::NotFound
+        ));
+
+        // Revogado.
+        assert!(store.revoke_token("lumen", &created.id).unwrap());
+        assert!(matches!(
+            store.verify_token_detailed(&created.token),
+            TokenVerifyOutcome::Revoked
+        ));
+        assert!(store.verify_token(&created.token).is_none());
+    }
+
+    #[test]
+    fn verify_token_detailed_reports_expired() {
+        let store = SqliteServiceTokenStore::in_memory().unwrap();
+        let raw = "lauda_svc_token-expirado-de-teste";
+        let token_hash = SqliteServiceTokenStore::hash_token(raw);
+        {
+            let conn = store.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO service_tokens (id, username, name, scope, token_hash, created_at, expires_at)
+                 VALUES ('id-expirado', 'lumen', 'expirado', 'read', ?1, 0, 1)",
+                params![token_hash],
+            )
+            .unwrap();
+        }
+        assert!(matches!(
+            store.verify_token_detailed(raw),
+            TokenVerifyOutcome::Expired
+        ));
+        assert!(store.verify_token(raw).is_none());
+    }
+
+    #[test]
+    fn verify_token_database_error_returns_none_without_panic() {
+        let store = SqliteServiceTokenStore::in_memory().unwrap();
+        let created = store
+            .create_token("lumen", "ok", ServiceTokenScope::Read, None)
+            .unwrap();
+
+        // Simula a base quebrada na hora da consulta: a tabela some.
+        {
+            let conn = store.conn.lock().unwrap();
+            conn.execute_batch("DROP TABLE service_tokens;").unwrap();
+        }
+
+        match store.verify_token_detailed(&created.token) {
+            TokenVerifyOutcome::DatabaseError(message) => {
+                assert!(!message.is_empty());
+            }
+            other => panic!("esperado DatabaseError, veio {:?}", other),
+        }
+        // O comportamento externo continua o mesmo 401 (None), sem panic.
+        assert!(store.verify_token(&created.token).is_none());
+        // A contagem também expõe o erro em vez de escondê-lo.
+        assert!(store.count_active_tokens().is_err());
     }
 }
