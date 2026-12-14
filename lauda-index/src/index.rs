@@ -9,6 +9,19 @@ use crate::vector_index::reciprocal_rank_fusion;
 use lauda_types::Message;
 use urupema::domain::{HeaderMeta, SegmentKind, SegmentationConfig, segment_email};
 
+/// Piso de similaridade de cosseno para resultados vindos do canal semântico.
+///
+/// Os provedores de embedding (neural bge-m3 e `SimpleCpuEmbeddingProvider`)
+/// entregam vetores normalizados em L2, portanto o produto escalar entre
+/// consulta e documento é o cosseno. Abaixo deste valor, o "vizinho mais
+/// próximo" de uma consulta sem relação com o corpus é ruído — colisões
+/// aleatórias de hash de trigramas e vocabulário genérico compartilhado —
+/// e não relevância: sem piso, consultas sem sentido (gibberish) retornam
+/// vizinhos como se fossem bons resultados (#192). Valor único para o
+/// caminho em memória (`MessageIndex::search_semantic`) e para o caminho
+/// SQLite (`lauda-server`), para os dois pipelines concordarem.
+pub const MIN_SEMANTIC_SIMILARITY: f32 = 0.15;
+
 /// Provedor de embeddings textuais (ex: modelo CPU ONNX ou mock para testes).
 pub trait EmbeddingProvider: Send + Sync {
     fn embed(&self, text: &str) -> Vec<f32>;
@@ -633,7 +646,7 @@ impl MessageIndex {
                 }
             }
 
-            if max_sim >= 0.15 {
+            if max_sim >= MIN_SEMANTIC_SIMILARITY {
                 results.push(SearchResult {
                     uid,
                     score: max_sim as f64,
