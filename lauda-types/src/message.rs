@@ -82,6 +82,11 @@ pub struct MessageEnvelope {
     /// Cabeçalho In-Reply-To quando a mensagem for uma resposta.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<String>,
+    /// Caixa de origem da mensagem em visões agregadas (ex.: caixa virtual
+    /// "All", busca global, threads cross-caixa). `None` em listagens de uma
+    /// caixa só produzidas por caminhos que não conhecem a origem.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mailbox: Option<String>,
 }
 
 /// Status da assinatura digital OpenPGP.

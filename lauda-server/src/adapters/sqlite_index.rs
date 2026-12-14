@@ -992,6 +992,7 @@ impl SqliteIndexStore {
                 thread_id,
                 message_id,
                 in_reply_to,
+                mailbox: None,
             })
         })?;
 
@@ -1283,6 +1284,7 @@ impl SqliteIndexStore {
                     thread_id,
                     message_id,
                     in_reply_to,
+                    mailbox: None,
                 },
             ))
         })?;
