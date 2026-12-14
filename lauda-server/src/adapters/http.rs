@@ -163,7 +163,9 @@ async fn search_messages_handler(
     Query(query): Query<SearchQuery>,
 ) -> Result<Response, (StatusCode, String)> {
     auth.require_scope(ServiceTokenScope::Read)?;
-    let mailbox = query.r#box.as_deref().unwrap_or("INBOX");
+    // Sem caixa especificada, a busca é global (caixa virtual "All"),
+    // não mais só a INBOX — ver ticket #195.
+    let mailbox = query.r#box.as_deref().unwrap_or("All");
     let search_fut = state
         .backend
         .search_messages(&auth.username, mailbox, &query.q);
