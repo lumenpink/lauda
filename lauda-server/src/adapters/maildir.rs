@@ -22,6 +22,16 @@ use crate::domain::ports::{BackendError, MailBackend};
 /// INBOX primeiro; caixas inexistentes em disco são puladas sem erro.
 pub const INDEXED_MAILBOXES: [&str; 6] = ["INBOX", "Sent", "Archive", "Trash", "Junk", "Drafts"];
 
+/// Nome da caixa virtual que agrega todas as caixas reais indexadas.
+/// É só uma visão: não corresponde a nenhuma pasta em disco (o mapeamento
+/// legado `"ALL" => .All` em `canonical_mailbox_dir` não é usado por ela).
+pub const VIRTUAL_ALL_MAILBOX: &str = "All";
+
+/// `true` quando o nome pedido é a caixa virtual agregada ("All", qualquer caixa).
+pub fn is_virtual_all_mailbox(mailbox: &str) -> bool {
+    mailbox.eq_ignore_ascii_case(VIRTUAL_ALL_MAILBOX)
+}
+
 /// Agregação de contatos: email -> (nome, contagem, has_autocrypt, fingerprint).
 type ContactAggregate = HashMap<String, (Option<String>, usize, bool, Option<String>)>;
 
@@ -883,6 +893,14 @@ impl MaildirBackend {
         }
     }
 
+    /// Caixas reais indexadas que existem em disco, na ordem canônica.
+    fn present_indexed_mailboxes(&self) -> Vec<&'static str> {
+        INDEXED_MAILBOXES
+            .into_iter()
+            .filter(|name| self.canonical_mailbox_dir(name).exists())
+            .collect()
+    }
+
     fn canonical_mailbox_dir(&self, mailbox: &str) -> PathBuf {
         match mailbox.to_uppercase().as_str() {
             "INBOX" => self.base_dir.clone(),
@@ -1483,6 +1501,7 @@ impl MaildirBackend {
             thread_id,
             message_id,
             in_reply_to,
+            mailbox: None,
         };
 
         Some(Message {
@@ -1586,6 +1605,7 @@ impl MaildirBackend {
                 thread_id,
                 message_id,
                 in_reply_to,
+                mailbox: None,
             },
             txt_auto,
             txt_original: None,
@@ -1850,6 +1870,16 @@ impl MailBackend for MaildirBackend {
             });
         }
 
+        // Caixa virtual "All": visão agregada das caixas reais acima.
+        // Não lê nem cria pasta nenhuma — só soma os contadores já calculados.
+        if !mailboxes.is_empty() {
+            mailboxes.push(MailboxInfo {
+                name: VIRTUAL_ALL_MAILBOX.to_string(),
+                total_messages: mailboxes.iter().map(|m| m.total_messages).sum(),
+                unread_messages: mailboxes.iter().map(|m| m.unread_messages).sum(),
+            });
+        }
+
         Ok(mailboxes)
     }
 
@@ -1860,6 +1890,32 @@ impl MailBackend for MaildirBackend {
         limit: Option<usize>,
         offset: Option<usize>,
     ) -> Result<Vec<MessageEnvelope>, BackendError> {
+        // Caixa virtual "All": agrega as caixas reais presentes, etiqueta
+        // cada envelope com a caixa de origem e ordena o conjunto por data.
+        if is_virtual_all_mailbox(mailbox) {
+            let mut all: Vec<MessageEnvelope> = Vec::new();
+            for real_box in self.present_indexed_mailboxes() {
+                let mut envs =
+                    Box::pin(self.list_messages(_username, real_box, None, None)).await?;
+                for env in &mut envs {
+                    env.mailbox = Some(real_box.to_string());
+                }
+                all.append(&mut envs);
+            }
+            all.sort_by(|a, b| {
+                b.date
+                    .cmp(&a.date)
+                    .then_with(|| b.uid.cmp(&a.uid))
+                    .then_with(|| a.mailbox.cmp(&b.mailbox))
+            });
+            let off = offset.unwrap_or(0);
+            return Ok(all
+                .into_iter()
+                .skip(off)
+                .take(limit.unwrap_or(usize::MAX))
+                .collect());
+        }
+
         let dir = self.resolve_mailbox_dir(mailbox)?;
         let (prefix_to_uid, _) = self.load_uid_maps(&dir);
 
@@ -1987,6 +2043,7 @@ impl MailBackend for MaildirBackend {
                     thread_id,
                     message_id,
                     in_reply_to,
+                    mailbox: None,
                 });
             }
         }
