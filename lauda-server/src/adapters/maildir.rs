@@ -2388,6 +2388,66 @@ impl MailBackend for MaildirBackend {
         limit: Option<usize>,
         offset: Option<usize>,
     ) -> Result<Vec<ThreadSummary>, BackendError> {
+        // Caixa virtual "All" (ticket #198): threads através das caixas.
+        // O detalhe de thread já era cross-caixa; a listagem era por caixa.
+        if is_virtual_all_mailbox(mailbox) {
+            if let Some(ref store) = self.sqlite_index {
+                let total_indexed: usize = self
+                    .present_indexed_mailboxes()
+                    .iter()
+                    .map(|b| store.indexed_count(b))
+                    .sum();
+                if total_indexed > 0
+                    && let Ok(threads) =
+                        store.list_threads_all(limit.unwrap_or(50), offset.unwrap_or(0))
+                {
+                    return Ok(threads);
+                }
+            }
+
+            // Fallback em disco sobre a listagem agregada (envelopes já
+            // etiquetados com a caixa de origem). A chave de fallback de
+            // mensagem sem thread_id inclui a caixa: uid colide entre caixas.
+            let envs = self
+                .list_messages(username, VIRTUAL_ALL_MAILBOX, None, None)
+                .await?;
+            let mut by_tid: HashMap<String, ThreadSummary> = HashMap::new();
+            for env in envs {
+                let tid = env.thread_id.clone().unwrap_or_else(|| {
+                    format!(
+                        "uid-{}-{}",
+                        env.mailbox.as_deref().unwrap_or("INBOX"),
+                        env.uid
+                    )
+                });
+                let entry = by_tid.entry(tid.clone()).or_insert_with(|| ThreadSummary {
+                    thread_id: tid,
+                    subject: env.subject.clone(),
+                    participants: Vec::new(),
+                    count: 0,
+                    unread_count: 0,
+                    last_date: env.date.clone(),
+                    last_uid: env.uid,
+                });
+                entry.count += 1;
+                if !env.is_read {
+                    entry.unread_count += 1;
+                }
+                if !entry.participants.contains(&env.sender) {
+                    entry.participants.push(env.sender.clone());
+                }
+                if env.date >= entry.last_date {
+                    entry.last_date = env.date.clone();
+                    entry.last_uid = env.uid;
+                }
+            }
+            let mut threads: Vec<ThreadSummary> = by_tid.into_values().collect();
+            threads.sort_by(|a, b| b.last_date.cmp(&a.last_date));
+            let off = offset.unwrap_or(0);
+            let lim = limit.unwrap_or(usize::MAX);
+            return Ok(threads.into_iter().skip(off).take(lim).collect());
+        }
+
         if let Some(ref store) = self.sqlite_index
             && store.indexed_count(mailbox) > 0
             && let Ok(threads) =
