@@ -901,6 +901,31 @@ impl MaildirBackend {
             .collect()
     }
 
+    /// Identidade composta (ticket #197): resolve uma uid a partir da caixa
+    /// virtual "All" para a caixa real que a contém. Zero caixas →
+    /// `NotFound`; mais de uma → `Conflict` (ambiguidade), porque agir na
+    /// caixa errada atingiria outra mensagem com a mesma uid.
+    fn resolve_unique_box_for_uid(&self, uid: u32) -> Result<String, BackendError> {
+        let mut found: Vec<&str> = Vec::new();
+        for real_box in self.present_indexed_mailboxes() {
+            let dir = self.canonical_mailbox_dir(real_box);
+            let (_, uid_to_prefix) = self.load_uid_maps(&dir);
+            if uid_to_prefix.contains_key(&uid) {
+                found.push(real_box);
+            }
+        }
+        match found.len() {
+            0 => Err(BackendError::NotFound(format!(
+                "Mensagem uid {uid} não encontrada em nenhuma caixa"
+            ))),
+            1 => Ok(found[0].to_string()),
+            _ => Err(BackendError::Conflict(format!(
+                "UID {uid} existe em mais de uma caixa ({}); informe a caixa de origem",
+                found.join(", ")
+            ))),
+        }
+    }
+
     /// Extrai os alvos de `in:<caixa>` da consulta e devolve a consulta sem
     /// esses tokens (o valor do filtro não pode virar termo livre).
     /// `in:` negado (`-in:`) não é alvo: fica fora dos dois lados por ora.
@@ -2182,6 +2207,12 @@ impl MailBackend for MaildirBackend {
         mailbox: &str,
         uid: u32,
     ) -> Result<Message, BackendError> {
+        if is_virtual_all_mailbox(mailbox) {
+            let real_box = self.resolve_unique_box_for_uid(uid)?;
+            let mut msg = Box::pin(self.get_message(_username, &real_box, uid)).await?;
+            msg.envelope.mailbox = Some(real_box);
+            return Ok(msg);
+        }
         let dir = self.resolve_mailbox_dir(mailbox)?;
         let (file_path, _, is_read, is_flagged) =
             self.find_message_file(&dir, uid).ok_or_else(|| {
@@ -2485,6 +2516,10 @@ impl MailBackend for MaildirBackend {
         uid: u32,
         read: bool,
     ) -> Result<(), BackendError> {
+        if is_virtual_all_mailbox(mailbox) {
+            let real_box = self.resolve_unique_box_for_uid(uid)?;
+            return Box::pin(self.mark_message_read(_username, &real_box, uid, read)).await;
+        }
         let dir = self.resolve_mailbox_dir(mailbox)?;
         let (file_path, filename, current_read, _) =
             self.find_message_file(&dir, uid).ok_or_else(|| {
@@ -2529,6 +2564,10 @@ impl MailBackend for MaildirBackend {
         mailbox: &str,
         uid: u32,
     ) -> Result<(), BackendError> {
+        if is_virtual_all_mailbox(mailbox) {
+            let real_box = self.resolve_unique_box_for_uid(uid)?;
+            return Box::pin(self.delete_message(_username, &real_box, uid)).await;
+        }
         let dir = self.resolve_mailbox_dir(mailbox)?;
         let (file_path, filename, _, _) = self.find_message_file(&dir, uid).ok_or_else(|| {
             BackendError::NotFound(format!(
@@ -2566,6 +2605,10 @@ impl MailBackend for MaildirBackend {
         uid: u32,
         flagged: bool,
     ) -> Result<(), BackendError> {
+        if is_virtual_all_mailbox(mailbox) {
+            let real_box = self.resolve_unique_box_for_uid(uid)?;
+            return Box::pin(self.mark_message_flagged(_username, &real_box, uid, flagged)).await;
+        }
         let dir = self.resolve_mailbox_dir(mailbox)?;
         let (file_path, filename, _, current_flagged) =
             self.find_message_file(&dir, uid).ok_or_else(|| {
@@ -2608,6 +2651,10 @@ impl MailBackend for MaildirBackend {
         dest_box: &str,
         uid: u32,
     ) -> Result<(), BackendError> {
+        if is_virtual_all_mailbox(src_box) {
+            let real_box = self.resolve_unique_box_for_uid(uid)?;
+            return Box::pin(self.move_message(_username, &real_box, dest_box, uid)).await;
+        }
         let src_dir = self.resolve_mailbox_dir(src_box)?;
         let (file_path, filename, _, _) =
             self.find_message_file(&src_dir, uid).ok_or_else(|| {
