@@ -1855,18 +1855,52 @@ impl SqliteIndexStore {
         limit: usize,
         offset: usize,
     ) -> Result<Vec<lauda_types::ThreadSummary>, rusqlite::Error> {
+        self.list_threads_inner(Some(mailbox), limit, offset)
+    }
+
+    /// Listagem de threads agregando **todas** as caixas indexadas
+    /// (caixa virtual "All", ticket #198): a mesma thread_id com mensagens
+    /// em caixas diferentes vira uma thread só, com count somado. O
+    /// fallback de thread sem `thread_id` inclui a caixa na chave
+    /// (`uid-<caixa>-<uid>`), porque uid sozinha colide entre caixas.
+    pub fn list_threads_all(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<lauda_types::ThreadSummary>, rusqlite::Error> {
+        self.list_threads_inner(None, limit, offset)
+    }
+
+    fn list_threads_inner(
+        &self,
+        mailbox: Option<&str>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<lauda_types::ThreadSummary>, rusqlite::Error> {
         let window = offset.saturating_add(limit).saturating_mul(15).max(500);
         let conn = self.read_conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT uid, subject, sender, date, is_read,
-                    COALESCE(NULLIF(thread_id, ''), 'uid-' || CAST(uid AS TEXT)) AS tid
-             FROM indexed_documents
-             WHERE mailbox = ?1
-             ORDER BY uid DESC
-             LIMIT ?2",
-        )?;
+        let (sql, params): (&str, Vec<rusqlite::types::Value>) = match mailbox {
+            Some(m) => (
+                "SELECT uid, subject, sender, date, is_read,
+                        COALESCE(NULLIF(thread_id, ''), 'uid-' || CAST(uid AS TEXT)) AS tid
+                 FROM indexed_documents
+                 WHERE mailbox = ?1
+                 ORDER BY uid DESC
+                 LIMIT ?2",
+                vec![m.to_string().into(), (window as i64).into()],
+            ),
+            None => (
+                "SELECT uid, subject, sender, date, is_read,
+                        COALESCE(NULLIF(thread_id, ''), 'uid-' || mailbox || '-' || CAST(uid AS TEXT)) AS tid
+                 FROM indexed_documents
+                 ORDER BY date DESC, uid DESC
+                 LIMIT ?1",
+                vec![(window as i64).into()],
+            ),
+        };
+        let mut stmt = conn.prepare(sql)?;
 
-        let rows = stmt.query_map(params![mailbox, window as i64], |r| {
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |r| {
             Ok((
                 r.get::<_, u32>(0)?,
                 r.get::<_, String>(1)?,

@@ -901,6 +901,58 @@ impl MaildirBackend {
             .collect()
     }
 
+    /// Identidade composta (ticket #197): resolve uma uid a partir da caixa
+    /// virtual "All" para a caixa real que a contém. Zero caixas →
+    /// `NotFound`; mais de uma → `Conflict` (ambiguidade), porque agir na
+    /// caixa errada atingiria outra mensagem com a mesma uid.
+    fn resolve_unique_box_for_uid(&self, uid: u32) -> Result<String, BackendError> {
+        let mut found: Vec<&str> = Vec::new();
+        for real_box in self.present_indexed_mailboxes() {
+            let dir = self.canonical_mailbox_dir(real_box);
+            let (_, uid_to_prefix) = self.load_uid_maps(&dir);
+            if uid_to_prefix.contains_key(&uid) {
+                found.push(real_box);
+            }
+        }
+        match found.len() {
+            0 => Err(BackendError::NotFound(format!(
+                "Mensagem uid {uid} não encontrada em nenhuma caixa"
+            ))),
+            1 => Ok(found[0].to_string()),
+            _ => Err(BackendError::Conflict(format!(
+                "UID {uid} existe em mais de uma caixa ({}); informe a caixa de origem",
+                found.join(", ")
+            ))),
+        }
+    }
+
+    /// Extrai os alvos de `in:<caixa>` da consulta e devolve a consulta sem
+    /// esses tokens (o valor do filtro não pode virar termo livre).
+    /// `in:` negado (`-in:`) não é alvo: fica fora dos dois lados por ora.
+    fn extract_in_filter(query: &str) -> (Vec<String>, String) {
+        let parsed = lauda_index::parse_query(query);
+        let targets: Vec<String> = parsed
+            .clauses
+            .iter()
+            .filter_map(|c| match c {
+                lauda_index::QueryClause::InMailbox(name) => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        if targets.is_empty() {
+            return (targets, query.to_string());
+        }
+        let cleaned = query
+            .split_whitespace()
+            .filter(|tok| {
+                let lower = tok.to_ascii_lowercase();
+                !lower.starts_with("in:") && !lower.starts_with("-in:")
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        (targets, cleaned)
+    }
+
     fn canonical_mailbox_dir(&self, mailbox: &str) -> PathBuf {
         match mailbox.to_uppercase().as_str() {
             "INBOX" => self.base_dir.clone(),
@@ -1812,6 +1864,104 @@ impl MaildirBackend {
     }
 }
 
+impl MaildirBackend {
+    /// Busca dentro de uma única caixa real (corpo histórico de
+    /// `search_messages`); a busca global agrega chamadas a este helper.
+    async fn search_messages_single_box(
+        &self,
+        username: &str,
+        mailbox: &str,
+        query: &str,
+    ) -> Result<SearchResult, BackendError> {
+        if let Some(ref store) = self.sqlite_index {
+            let dir = self.resolve_mailbox_dir(mailbox)?;
+            let (_, uid_to_prefix) = self.load_uid_maps(&dir);
+            let active_uids: HashSet<u32> = uid_to_prefix.keys().copied().collect();
+            let total_count = active_uids.len() as u64;
+
+            // Busca puramente de leitura instantânea no índice SQLite (sem travar em reconciliações síncronas)
+            let sync_status = store
+                .get_sync_status(mailbox, total_count)
+                .unwrap_or_else(|_| MailboxSyncStatus::new(0, total_count));
+
+            if query.trim().is_empty() {
+                let envelopes = self
+                    .list_messages(username, mailbox, Some(50), Some(0))
+                    .await?;
+                return Ok(SearchResult {
+                    messages: envelopes,
+                    sync_status,
+                });
+            }
+
+            // Busca híbrida (BM25 + Cosseno Urupema) direta do índice SQLite em sub-segundo.
+            // Com provedor injetado/cache (testes herméticos), usa ele em vez de
+            // resolver o neural via Ollama; sem injeção, caminho de produção igual.
+            let cached_provider = self.cached_provider.lock().await.clone();
+            let ranked = match cached_provider {
+                Some(provider) => {
+                    store.search_hybrid_with_provider(mailbox, query, 50, provider.as_ref())
+                }
+                None => store.search_hybrid(mailbox, query, 50),
+            }
+            .map_err(|e| BackendError::Internal(format!("Erro na busca híbrida SQLite: {}", e)))?;
+
+            let mut ranked = ranked;
+            for env in &mut ranked {
+                env.mailbox = Some(mailbox.to_string());
+            }
+            Ok(SearchResult {
+                messages: ranked,
+                sync_status,
+            })
+        } else {
+            let envelopes = self
+                .list_messages(username, mailbox, Some(50), Some(0))
+                .await?;
+            let total_count = envelopes.len() as u64;
+            let sync_status = MailboxSyncStatus::new(total_count, total_count);
+
+            if query.trim().is_empty() {
+                return Ok(SearchResult {
+                    messages: envelopes,
+                    sync_status,
+                });
+            }
+
+            let mut index = lauda_index::MessageIndex::new();
+            let provider = crate::adapters::embedding_provider::resolve_embedding_provider()
+                .map_err(|e| {
+                    BackendError::Internal(format!("Provedor neural indisponível: {e}"))
+                })?;
+
+            for env in &envelopes {
+                if let Ok(msg) = self.get_message(username, mailbox, env.uid).await {
+                    index
+                        .index_message_semantic_strict(mailbox, &msg, &provider)
+                        .map_err(BackendError::Internal)?;
+                }
+            }
+
+            let results = index.search_hybrid(query, &provider, 0.5);
+
+            let mut ranked = Vec::new();
+            for res in results {
+                if let Some(found) = envelopes.iter().find(|e| e.uid == res.uid) {
+                    ranked.push(found.clone());
+                }
+            }
+
+            for env in &mut ranked {
+                env.mailbox = Some(mailbox.to_string());
+            }
+            Ok(SearchResult {
+                messages: ranked,
+                sync_status,
+            })
+        }
+    }
+}
+
 #[async_trait]
 impl MailBackend for MaildirBackend {
     async fn authenticate(&self, username: &str, password: &str) -> Result<(), BackendError> {
@@ -2057,6 +2207,12 @@ impl MailBackend for MaildirBackend {
         mailbox: &str,
         uid: u32,
     ) -> Result<Message, BackendError> {
+        if is_virtual_all_mailbox(mailbox) {
+            let real_box = self.resolve_unique_box_for_uid(uid)?;
+            let mut msg = Box::pin(self.get_message(_username, &real_box, uid)).await?;
+            msg.envelope.mailbox = Some(real_box);
+            return Ok(msg);
+        }
         let dir = self.resolve_mailbox_dir(mailbox)?;
         let (file_path, _, is_read, is_flagged) =
             self.find_message_file(&dir, uid).ok_or_else(|| {
@@ -2232,6 +2388,66 @@ impl MailBackend for MaildirBackend {
         limit: Option<usize>,
         offset: Option<usize>,
     ) -> Result<Vec<ThreadSummary>, BackendError> {
+        // Caixa virtual "All" (ticket #198): threads através das caixas.
+        // O detalhe de thread já era cross-caixa; a listagem era por caixa.
+        if is_virtual_all_mailbox(mailbox) {
+            if let Some(ref store) = self.sqlite_index {
+                let total_indexed: usize = self
+                    .present_indexed_mailboxes()
+                    .iter()
+                    .map(|b| store.indexed_count(b))
+                    .sum();
+                if total_indexed > 0
+                    && let Ok(threads) =
+                        store.list_threads_all(limit.unwrap_or(50), offset.unwrap_or(0))
+                {
+                    return Ok(threads);
+                }
+            }
+
+            // Fallback em disco sobre a listagem agregada (envelopes já
+            // etiquetados com a caixa de origem). A chave de fallback de
+            // mensagem sem thread_id inclui a caixa: uid colide entre caixas.
+            let envs = self
+                .list_messages(username, VIRTUAL_ALL_MAILBOX, None, None)
+                .await?;
+            let mut by_tid: HashMap<String, ThreadSummary> = HashMap::new();
+            for env in envs {
+                let tid = env.thread_id.clone().unwrap_or_else(|| {
+                    format!(
+                        "uid-{}-{}",
+                        env.mailbox.as_deref().unwrap_or("INBOX"),
+                        env.uid
+                    )
+                });
+                let entry = by_tid.entry(tid.clone()).or_insert_with(|| ThreadSummary {
+                    thread_id: tid,
+                    subject: env.subject.clone(),
+                    participants: Vec::new(),
+                    count: 0,
+                    unread_count: 0,
+                    last_date: env.date.clone(),
+                    last_uid: env.uid,
+                });
+                entry.count += 1;
+                if !env.is_read {
+                    entry.unread_count += 1;
+                }
+                if !entry.participants.contains(&env.sender) {
+                    entry.participants.push(env.sender.clone());
+                }
+                if env.date >= entry.last_date {
+                    entry.last_date = env.date.clone();
+                    entry.last_uid = env.uid;
+                }
+            }
+            let mut threads: Vec<ThreadSummary> = by_tid.into_values().collect();
+            threads.sort_by(|a, b| b.last_date.cmp(&a.last_date));
+            let off = offset.unwrap_or(0);
+            let lim = limit.unwrap_or(usize::MAX);
+            return Ok(threads.into_iter().skip(off).take(lim).collect());
+        }
+
         if let Some(ref store) = self.sqlite_index
             && store.indexed_count(mailbox) > 0
             && let Ok(threads) =
@@ -2360,6 +2576,10 @@ impl MailBackend for MaildirBackend {
         uid: u32,
         read: bool,
     ) -> Result<(), BackendError> {
+        if is_virtual_all_mailbox(mailbox) {
+            let real_box = self.resolve_unique_box_for_uid(uid)?;
+            return Box::pin(self.mark_message_read(_username, &real_box, uid, read)).await;
+        }
         let dir = self.resolve_mailbox_dir(mailbox)?;
         let (file_path, filename, current_read, _) =
             self.find_message_file(&dir, uid).ok_or_else(|| {
@@ -2404,6 +2624,10 @@ impl MailBackend for MaildirBackend {
         mailbox: &str,
         uid: u32,
     ) -> Result<(), BackendError> {
+        if is_virtual_all_mailbox(mailbox) {
+            let real_box = self.resolve_unique_box_for_uid(uid)?;
+            return Box::pin(self.delete_message(_username, &real_box, uid)).await;
+        }
         let dir = self.resolve_mailbox_dir(mailbox)?;
         let (file_path, filename, _, _) = self.find_message_file(&dir, uid).ok_or_else(|| {
             BackendError::NotFound(format!(
@@ -2441,6 +2665,10 @@ impl MailBackend for MaildirBackend {
         uid: u32,
         flagged: bool,
     ) -> Result<(), BackendError> {
+        if is_virtual_all_mailbox(mailbox) {
+            let real_box = self.resolve_unique_box_for_uid(uid)?;
+            return Box::pin(self.mark_message_flagged(_username, &real_box, uid, flagged)).await;
+        }
         let dir = self.resolve_mailbox_dir(mailbox)?;
         let (file_path, filename, _, current_flagged) =
             self.find_message_file(&dir, uid).ok_or_else(|| {
@@ -2483,6 +2711,10 @@ impl MailBackend for MaildirBackend {
         dest_box: &str,
         uid: u32,
     ) -> Result<(), BackendError> {
+        if is_virtual_all_mailbox(src_box) {
+            let real_box = self.resolve_unique_box_for_uid(uid)?;
+            return Box::pin(self.move_message(_username, &real_box, dest_box, uid)).await;
+        }
         let src_dir = self.resolve_mailbox_dir(src_box)?;
         let (file_path, filename, _, _) =
             self.find_message_file(&src_dir, uid).ok_or_else(|| {
@@ -2684,85 +2916,60 @@ impl MailBackend for MaildirBackend {
         mailbox: &str,
         query: &str,
     ) -> Result<SearchResult, BackendError> {
-        if let Some(ref store) = self.sqlite_index {
-            let dir = self.resolve_mailbox_dir(mailbox)?;
-            let (_, uid_to_prefix) = self.load_uid_maps(&dir);
-            let active_uids: HashSet<u32> = uid_to_prefix.keys().copied().collect();
-            let total_count = active_uids.len() as u64;
+        // Filtro in:<caixa> (ticket #196): resolvido aqui, antes de delegar,
+        // porque ele escolhe as caixas onde a busca roda — e o valor do
+        // filtro é removido da consulta para não virar termo livre.
+        let (in_targets, effective_query) = Self::extract_in_filter(query);
 
-            // Busca puramente de leitura instantânea no índice SQLite (sem travar em reconciliações síncronas)
-            let sync_status = store
-                .get_sync_status(mailbox, total_count)
-                .unwrap_or_else(|_| MailboxSyncStatus::new(0, total_count));
+        // Caixa virtual "All": busca global sobre todas as caixas presentes.
+        // Executa a busca por caixa (o índice é unificado, mas o ranking é
+        // calculado por caixa), etiqueta a origem e funde por data.
+        if is_virtual_all_mailbox(mailbox) || !in_targets.is_empty() {
+            let present = self.present_indexed_mailboxes();
+            let boxes: Vec<&str> = if in_targets.is_empty() {
+                present.clone()
+            } else {
+                // in: manda na seleção: cada alvo nomeia uma caixa real
+                // (ou "all" = todas). Alvo desconhecido/ausente não entra —
+                // se nenhum entrar, o resultado é vazio, sem cair em outra.
+                let mut selected: Vec<&str> = Vec::new();
+                for target in &in_targets {
+                    if is_virtual_all_mailbox(target) {
+                        for b in &present {
+                            if !selected.contains(b) {
+                                selected.push(b);
+                            }
+                        }
+                    } else if let Some(b) = present.iter().find(|b| b.eq_ignore_ascii_case(target))
+                        && !selected.contains(b)
+                    {
+                        selected.push(b);
+                    }
+                }
+                selected
+            };
 
-            if query.trim().is_empty() {
-                let envelopes = self
-                    .list_messages(username, mailbox, Some(50), Some(0))
+            let mut messages: Vec<MessageEnvelope> = Vec::new();
+            let mut indexed_total: u64 = 0;
+            let mut grand_total: u64 = 0;
+            for real_box in boxes {
+                let res = self
+                    .search_messages_single_box(username, real_box, &effective_query)
                     .await?;
-                return Ok(SearchResult {
-                    messages: envelopes,
-                    sync_status,
-                });
+                indexed_total += res.sync_status.indexed_count;
+                grand_total += res.sync_status.total_count;
+                messages.extend(res.messages);
             }
-
-            // Busca híbrida (BM25 + Cosseno Urupema) direta do índice SQLite em sub-segundo.
-            // Com provedor injetado/cache (testes herméticos), usa ele em vez de
-            // resolver o neural via Ollama; sem injeção, caminho de produção igual.
-            let cached_provider = self.cached_provider.lock().await.clone();
-            let ranked = match cached_provider {
-                Some(provider) => {
-                    store.search_hybrid_with_provider(mailbox, query, 50, provider.as_ref())
-                }
-                None => store.search_hybrid(mailbox, query, 50),
-            }
-            .map_err(|e| BackendError::Internal(format!("Erro na busca híbrida SQLite: {}", e)))?;
-
-            Ok(SearchResult {
-                messages: ranked,
-                sync_status,
-            })
-        } else {
-            let envelopes = self
-                .list_messages(username, mailbox, Some(50), Some(0))
-                .await?;
-            let total_count = envelopes.len() as u64;
-            let sync_status = MailboxSyncStatus::new(total_count, total_count);
-
-            if query.trim().is_empty() {
-                return Ok(SearchResult {
-                    messages: envelopes,
-                    sync_status,
-                });
-            }
-
-            let mut index = lauda_index::MessageIndex::new();
-            let provider = crate::adapters::embedding_provider::resolve_embedding_provider()
-                .map_err(|e| {
-                    BackendError::Internal(format!("Provedor neural indisponível: {e}"))
-                })?;
-
-            for env in &envelopes {
-                if let Ok(msg) = self.get_message(username, mailbox, env.uid).await {
-                    index
-                        .index_message_semantic_strict(mailbox, &msg, &provider)
-                        .map_err(BackendError::Internal)?;
-                }
-            }
-
-            let results = index.search_hybrid(query, &provider, 0.5);
-
-            let mut ranked = Vec::new();
-            for res in results {
-                if let Some(found) = envelopes.iter().find(|e| e.uid == res.uid) {
-                    ranked.push(found.clone());
-                }
-            }
-
-            Ok(SearchResult {
-                messages: ranked,
-                sync_status,
-            })
+            messages.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.uid.cmp(&a.uid)));
+            messages.truncate(50);
+            return Ok(SearchResult {
+                messages,
+                sync_status: MailboxSyncStatus::new(indexed_total, grand_total),
+            });
         }
+
+        self.search_messages_single_box(username, mailbox, &effective_query)
+            .await
     }
 
     async fn get_index_slice(

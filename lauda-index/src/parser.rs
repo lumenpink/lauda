@@ -25,6 +25,8 @@ pub enum QueryClause {
     IsRead(bool),
     /// Filtro de favorito: is:flagged
     IsFlagged(bool),
+    /// Filtro de caixa: in:sent, in:trash, in:all (caixa virtual agregada)
+    InMailbox(String),
     /// Negação: -termo ou NOT termo
     Not(Box<QueryClause>),
     /// União: cláusula1 OR cláusula2
@@ -172,6 +174,10 @@ fn parse_single_clause(token: &str) -> QueryClause {
                 Some(date) => QueryClause::Before(date),
                 None => QueryClause::Term(val_clean),
             },
+            // in:<caixa> — o valor é o nome da caixa como digitado (minúsculo
+            // normalizado); a canonicalização para o nome real da caixa é do
+            // backend, que conhece as caixas existentes.
+            "in" => QueryClause::InMailbox(val_clean),
             "has" => {
                 if val_clean == "attachment" {
                     QueryClause::HasAttachment
