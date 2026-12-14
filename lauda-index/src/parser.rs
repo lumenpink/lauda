@@ -65,14 +65,17 @@ pub fn parse_query(input: &str) -> Query {
             continue;
         }
 
-        // Reconhecimento de linguagem natural: "de <autor>" no início da query ou após pontuação
+        // Reconhecimento de linguagem natural: "de <autor>" no início da query
+        // ou logo após substantivo de mensagem ("emails de lisiane").
+        // "de" genérico no meio da frase ("recuperação de senha", "resultado
+        // de exame") NÃO é remetente: cai no ramo de stop word abaixo (#192).
         if token.eq_ignore_ascii_case("de") && i + 1 < parts.len() {
             let next_tok = &parts[i + 1];
             let next_norm = normalize(next_tok);
             // Verifica se é remetente (não uma stop word ou termo comum de assunto)
             if !is_stop_word(next_tok)
                 && !next_tok.contains(':')
-                && (i == 0 || !is_compound_noun_particle(&parts, i))
+                && (i == 0 || is_sender_context(&parts, i))
             {
                 clauses.push(QueryClause::From(next_norm));
                 i += 2;
@@ -113,16 +116,27 @@ pub fn parse_query(input: &str) -> Query {
     Query { clauses }
 }
 
-/// Identifica se o conectivo "de" faz parte de uma locução substantiva composta
-/// (ex: "resultado de exame", "festa de aniversario", "oferta de pós")
-fn is_compound_noun_particle(parts: &[String], idx: usize) -> bool {
+/// Verdadeiro quando o "de" na posição `idx` vem logo depois de um
+/// substantivo de mensagem, contexto em que "de <nome>" denota remetente
+/// (ex.: "emails de lisiane", "mensagens de contato@exemplo.com").
+/// Fora desse contexto e do início da consulta, "de" é a preposição comum
+/// de locuções como "recuperação de senha" ou "resultado de exame" e não
+/// pode virar filtro de remetente (#192).
+fn is_sender_context(parts: &[String], idx: usize) -> bool {
     if idx == 0 {
         return false;
     }
     let prev = normalize(&parts[idx - 1]);
     matches!(
         prev.as_str(),
-        "resultado" | "exame" | "festa" | "oferta" | "teste" | "laudo" | "dia" | "fim" | "sala"
+        "email"
+            | "emails"
+            | "e-mail"
+            | "mensagem"
+            | "mensagens"
+            | "correio"
+            | "correspondencia"
+            | "remetente"
     )
 }
 
