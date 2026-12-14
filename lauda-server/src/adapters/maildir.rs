@@ -1899,7 +1899,6 @@ impl MaildirBackend {
                 }
             }
 
-            let mut ranked = ranked;
             for env in &mut ranked {
                 env.mailbox = Some(mailbox.to_string());
             }
