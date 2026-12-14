@@ -88,6 +88,8 @@ fn test_sqlite_index_store_supports_768_dimensions_knn_search() {
         sender_terms: Default::default(),
         term_frequencies: HashMap::new(),
         doc_len: 10,
+        recipients_to: String::new(),
+        recipients_cc: String::new(),
         segment_embeddings: vec![(SegmentKind::Body, vec_target.clone())],
     };
 
@@ -104,6 +106,8 @@ fn test_sqlite_index_store_supports_768_dimensions_knn_search() {
         sender_terms: Default::default(),
         term_frequencies: HashMap::new(),
         doc_len: 10,
+        recipients_to: String::new(),
+        recipients_cc: String::new(),
         segment_embeddings: vec![(SegmentKind::Body, vec_other)],
     };
 
@@ -170,6 +174,8 @@ fn test_mismatched_query_and_document_dimensions_does_not_panic() {
         sender_terms: Default::default(),
         term_frequencies: terms,
         doc_len: 10,
+        recipients_to: String::new(),
+        recipients_cc: String::new(),
         segment_embeddings: vec![(SegmentKind::Body, vec_768)],
     };
     store.save_document("INBOX", &doc, 0).unwrap();

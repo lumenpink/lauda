@@ -30,6 +30,8 @@ fn test_wasm_local_search_bm25_pure() {
             ("relatorio".to_string(), 3),
             ("despesas".to_string(), 2),
         ]),
+        recipients_to: String::new(),
+        recipients_cc: String::new(),
         segment_embeddings: vec![],
     };
     let doc2 = IndexedDoc {
@@ -48,6 +50,8 @@ fn test_wasm_local_search_bm25_pure() {
             ("reuniao".to_string(), 4),
             ("alinhamento".to_string(), 1),
         ]),
+        recipients_to: String::new(),
+        recipients_cc: String::new(),
         segment_embeddings: vec![],
     };
 
@@ -87,6 +91,8 @@ fn test_wasm_local_search_bm25_mutation_ranking_and_terms() {
         subject_terms: HashSet::from(["urgente".to_string()]),
         sender_terms: HashSet::from(["alerta".to_string()]),
         term_frequencies: HashMap::from([("urgente".to_string(), 10)]),
+        recipients_to: String::new(),
+        recipients_cc: String::new(),
         segment_embeddings: vec![],
     };
 
@@ -104,6 +110,8 @@ fn test_wasm_local_search_bm25_mutation_ranking_and_terms() {
         subject_terms: HashSet::from(["comunicado".to_string(), "normal".to_string()]),
         sender_terms: HashSet::from(["comunicacao".to_string()]),
         term_frequencies: HashMap::from([("urgente".to_string(), 1)]),
+        recipients_to: String::new(),
+        recipients_cc: String::new(),
         segment_embeddings: vec![],
     };
 

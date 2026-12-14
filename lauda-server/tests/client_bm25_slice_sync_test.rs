@@ -74,6 +74,8 @@ fn test_client_local_search_bm25_operates_without_embeddings() {
         ]),
         term_frequencies: terms,
         doc_len: 20,
+        recipients_to: String::new(),
+        recipients_cc: String::new(),
         segment_embeddings: Vec::new(), // Zero embeddings
     };
 
@@ -116,6 +118,8 @@ fn test_client_bm25_ranking_term_frequencies_without_neural_scoring() {
         sender_terms: HashSet::from_iter(vec!["advogado".to_string(), "juridico".to_string()]),
         term_frequencies: terms_1,
         doc_len: 20,
+        recipients_to: String::new(),
+        recipients_cc: String::new(),
         segment_embeddings: Vec::new(),
     };
 
@@ -139,6 +143,8 @@ fn test_client_bm25_ranking_term_frequencies_without_neural_scoring() {
         sender_terms: HashSet::from_iter(vec!["financeiro".to_string()]),
         term_frequencies: terms_2,
         doc_len: 20,
+        recipients_to: String::new(),
+        recipients_cc: String::new(),
         segment_embeddings: Vec::new(),
     };
 
