@@ -1812,6 +1812,104 @@ impl MaildirBackend {
     }
 }
 
+impl MaildirBackend {
+    /// Busca dentro de uma única caixa real (corpo histórico de
+    /// `search_messages`); a busca global agrega chamadas a este helper.
+    async fn search_messages_single_box(
+        &self,
+        username: &str,
+        mailbox: &str,
+        query: &str,
+    ) -> Result<SearchResult, BackendError> {
+        if let Some(ref store) = self.sqlite_index {
+            let dir = self.resolve_mailbox_dir(mailbox)?;
+            let (_, uid_to_prefix) = self.load_uid_maps(&dir);
+            let active_uids: HashSet<u32> = uid_to_prefix.keys().copied().collect();
+            let total_count = active_uids.len() as u64;
+
+            // Busca puramente de leitura instantânea no índice SQLite (sem travar em reconciliações síncronas)
+            let sync_status = store
+                .get_sync_status(mailbox, total_count)
+                .unwrap_or_else(|_| MailboxSyncStatus::new(0, total_count));
+
+            if query.trim().is_empty() {
+                let envelopes = self
+                    .list_messages(username, mailbox, Some(50), Some(0))
+                    .await?;
+                return Ok(SearchResult {
+                    messages: envelopes,
+                    sync_status,
+                });
+            }
+
+            // Busca híbrida (BM25 + Cosseno Urupema) direta do índice SQLite em sub-segundo.
+            // Com provedor injetado/cache (testes herméticos), usa ele em vez de
+            // resolver o neural via Ollama; sem injeção, caminho de produção igual.
+            let cached_provider = self.cached_provider.lock().await.clone();
+            let ranked = match cached_provider {
+                Some(provider) => {
+                    store.search_hybrid_with_provider(mailbox, query, 50, provider.as_ref())
+                }
+                None => store.search_hybrid(mailbox, query, 50),
+            }
+            .map_err(|e| BackendError::Internal(format!("Erro na busca híbrida SQLite: {}", e)))?;
+
+            let mut ranked = ranked;
+            for env in &mut ranked {
+                env.mailbox = Some(mailbox.to_string());
+            }
+            Ok(SearchResult {
+                messages: ranked,
+                sync_status,
+            })
+        } else {
+            let envelopes = self
+                .list_messages(username, mailbox, Some(50), Some(0))
+                .await?;
+            let total_count = envelopes.len() as u64;
+            let sync_status = MailboxSyncStatus::new(total_count, total_count);
+
+            if query.trim().is_empty() {
+                return Ok(SearchResult {
+                    messages: envelopes,
+                    sync_status,
+                });
+            }
+
+            let mut index = lauda_index::MessageIndex::new();
+            let provider = crate::adapters::embedding_provider::resolve_embedding_provider()
+                .map_err(|e| {
+                    BackendError::Internal(format!("Provedor neural indisponível: {e}"))
+                })?;
+
+            for env in &envelopes {
+                if let Ok(msg) = self.get_message(username, mailbox, env.uid).await {
+                    index
+                        .index_message_semantic_strict(mailbox, &msg, &provider)
+                        .map_err(BackendError::Internal)?;
+                }
+            }
+
+            let results = index.search_hybrid(query, &provider, 0.5);
+
+            let mut ranked = Vec::new();
+            for res in results {
+                if let Some(found) = envelopes.iter().find(|e| e.uid == res.uid) {
+                    ranked.push(found.clone());
+                }
+            }
+
+            for env in &mut ranked {
+                env.mailbox = Some(mailbox.to_string());
+            }
+            Ok(SearchResult {
+                messages: ranked,
+                sync_status,
+            })
+        }
+    }
+}
+
 #[async_trait]
 impl MailBackend for MaildirBackend {
     async fn authenticate(&self, username: &str, password: &str) -> Result<(), BackendError> {
@@ -2684,85 +2782,31 @@ impl MailBackend for MaildirBackend {
         mailbox: &str,
         query: &str,
     ) -> Result<SearchResult, BackendError> {
-        if let Some(ref store) = self.sqlite_index {
-            let dir = self.resolve_mailbox_dir(mailbox)?;
-            let (_, uid_to_prefix) = self.load_uid_maps(&dir);
-            let active_uids: HashSet<u32> = uid_to_prefix.keys().copied().collect();
-            let total_count = active_uids.len() as u64;
-
-            // Busca puramente de leitura instantânea no índice SQLite (sem travar em reconciliações síncronas)
-            let sync_status = store
-                .get_sync_status(mailbox, total_count)
-                .unwrap_or_else(|_| MailboxSyncStatus::new(0, total_count));
-
-            if query.trim().is_empty() {
-                let envelopes = self
-                    .list_messages(username, mailbox, Some(50), Some(0))
+        // Caixa virtual "All": busca global sobre todas as caixas presentes.
+        // Executa a busca por caixa (o índice é unificado, mas o ranking é
+        // calculado por caixa), etiqueta a origem e funde por data.
+        if is_virtual_all_mailbox(mailbox) {
+            let mut messages: Vec<MessageEnvelope> = Vec::new();
+            let mut indexed_total: u64 = 0;
+            let mut grand_total: u64 = 0;
+            for real_box in self.present_indexed_mailboxes() {
+                let res = self
+                    .search_messages_single_box(username, real_box, query)
                     .await?;
-                return Ok(SearchResult {
-                    messages: envelopes,
-                    sync_status,
-                });
+                indexed_total += res.sync_status.indexed_count;
+                grand_total += res.sync_status.total_count;
+                messages.extend(res.messages);
             }
-
-            // Busca híbrida (BM25 + Cosseno Urupema) direta do índice SQLite em sub-segundo.
-            // Com provedor injetado/cache (testes herméticos), usa ele em vez de
-            // resolver o neural via Ollama; sem injeção, caminho de produção igual.
-            let cached_provider = self.cached_provider.lock().await.clone();
-            let ranked = match cached_provider {
-                Some(provider) => {
-                    store.search_hybrid_with_provider(mailbox, query, 50, provider.as_ref())
-                }
-                None => store.search_hybrid(mailbox, query, 50),
-            }
-            .map_err(|e| BackendError::Internal(format!("Erro na busca híbrida SQLite: {}", e)))?;
-
-            Ok(SearchResult {
-                messages: ranked,
-                sync_status,
-            })
-        } else {
-            let envelopes = self
-                .list_messages(username, mailbox, Some(50), Some(0))
-                .await?;
-            let total_count = envelopes.len() as u64;
-            let sync_status = MailboxSyncStatus::new(total_count, total_count);
-
-            if query.trim().is_empty() {
-                return Ok(SearchResult {
-                    messages: envelopes,
-                    sync_status,
-                });
-            }
-
-            let mut index = lauda_index::MessageIndex::new();
-            let provider = crate::adapters::embedding_provider::resolve_embedding_provider()
-                .map_err(|e| {
-                    BackendError::Internal(format!("Provedor neural indisponível: {e}"))
-                })?;
-
-            for env in &envelopes {
-                if let Ok(msg) = self.get_message(username, mailbox, env.uid).await {
-                    index
-                        .index_message_semantic_strict(mailbox, &msg, &provider)
-                        .map_err(BackendError::Internal)?;
-                }
-            }
-
-            let results = index.search_hybrid(query, &provider, 0.5);
-
-            let mut ranked = Vec::new();
-            for res in results {
-                if let Some(found) = envelopes.iter().find(|e| e.uid == res.uid) {
-                    ranked.push(found.clone());
-                }
-            }
-
-            Ok(SearchResult {
-                messages: ranked,
-                sync_status,
-            })
+            messages.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.uid.cmp(&a.uid)));
+            messages.truncate(50);
+            return Ok(SearchResult {
+                messages,
+                sync_status: MailboxSyncStatus::new(indexed_total, grand_total),
+            });
         }
+
+        self.search_messages_single_box(username, mailbox, query)
+            .await
     }
 
     async fn get_index_slice(
