@@ -69,3 +69,72 @@ fn de_generico_no_meio_da_frase_e_stop_word_inofensiva() {
         assert!(terms.iter().any(|t| t == expected));
     }
 }
+
+/// Expansão do #192: cláusulas de destinatário e de data no parser.
+/// Antes da correção, `cc:` virava termo livre, `to:` era ignorado na
+/// recuperação e `since:`/`before:` nem existiam como cláusulas.
+#[test]
+fn to_e_cc_viram_clausulas_de_destinatario() {
+    let q = parse_query("to:ana@exemplo.com cc:bruno@exemplo.com");
+    assert_eq!(
+        q.clauses,
+        vec![
+            QueryClause::To("ana@exemplo.com".to_string()),
+            QueryClause::Cc("bruno@exemplo.com".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn since_before_e_aliases_viram_clausulas_de_data() {
+    let q = parse_query("since:2026-01-01 before:2026-06-01");
+    assert_eq!(
+        q.clauses,
+        vec![
+            QueryClause::Since("2026-01-01".to_string()),
+            QueryClause::Before("2026-06-01".to_string()),
+        ]
+    );
+
+    let q = parse_query("after:2026/01/01 until:2026/06/01");
+    assert_eq!(
+        q.clauses,
+        vec![
+            QueryClause::Since("2026-01-01".to_string()),
+            QueryClause::Before("2026-06-01".to_string()),
+        ],
+        "aliases after:/until: com barras normalizam igual"
+    );
+}
+
+#[test]
+fn data_invalida_nao_vira_filtro_de_data() {
+    for input in [
+        "since:amanha",
+        "since:2026-13-01",
+        "before:2026-02-30",
+        "after:ontem",
+    ] {
+        let q = parse_query(input);
+        assert!(
+            !q.clauses
+                .iter()
+                .any(|c| matches!(c, QueryClause::Since(_) | QueryClause::Before(_))),
+            "'{input}' não pode virar filtro de data; cláusulas: {:?}",
+            q.clauses
+        );
+    }
+}
+
+#[test]
+fn consulta_combinada_from_since_texto() {
+    let q = parse_query("from:cagr@sistemas.ufsc.br since:2026-01-01 relatorio");
+    assert_eq!(
+        q.clauses,
+        vec![
+            QueryClause::From("cagr@sistemas.ufsc.br".to_string()),
+            QueryClause::Since("2026-01-01".to_string()),
+            QueryClause::Term("relatorio".to_string()),
+        ]
+    );
+}
