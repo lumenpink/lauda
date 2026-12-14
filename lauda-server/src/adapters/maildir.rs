@@ -901,6 +901,33 @@ impl MaildirBackend {
             .collect()
     }
 
+    /// Extrai os alvos de `in:<caixa>` da consulta e devolve a consulta sem
+    /// esses tokens (o valor do filtro não pode virar termo livre).
+    /// `in:` negado (`-in:`) não é alvo: fica fora dos dois lados por ora.
+    fn extract_in_filter(query: &str) -> (Vec<String>, String) {
+        let parsed = lauda_index::parse_query(query);
+        let targets: Vec<String> = parsed
+            .clauses
+            .iter()
+            .filter_map(|c| match c {
+                lauda_index::QueryClause::InMailbox(name) => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        if targets.is_empty() {
+            return (targets, query.to_string());
+        }
+        let cleaned = query
+            .split_whitespace()
+            .filter(|tok| {
+                let lower = tok.to_ascii_lowercase();
+                !lower.starts_with("in:") && !lower.starts_with("-in:")
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        (targets, cleaned)
+    }
+
     fn canonical_mailbox_dir(&self, mailbox: &str) -> PathBuf {
         match mailbox.to_uppercase().as_str() {
             "INBOX" => self.base_dir.clone(),
@@ -2782,16 +2809,46 @@ impl MailBackend for MaildirBackend {
         mailbox: &str,
         query: &str,
     ) -> Result<SearchResult, BackendError> {
+        // Filtro in:<caixa> (ticket #196): resolvido aqui, antes de delegar,
+        // porque ele escolhe as caixas onde a busca roda — e o valor do
+        // filtro é removido da consulta para não virar termo livre.
+        let (in_targets, effective_query) = Self::extract_in_filter(query);
+
         // Caixa virtual "All": busca global sobre todas as caixas presentes.
         // Executa a busca por caixa (o índice é unificado, mas o ranking é
         // calculado por caixa), etiqueta a origem e funde por data.
-        if is_virtual_all_mailbox(mailbox) {
+        if is_virtual_all_mailbox(mailbox) || !in_targets.is_empty() {
+            let present = self.present_indexed_mailboxes();
+            let boxes: Vec<&str> = if in_targets.is_empty() {
+                present.clone()
+            } else {
+                // in: manda na seleção: cada alvo nomeia uma caixa real
+                // (ou "all" = todas). Alvo desconhecido/ausente não entra —
+                // se nenhum entrar, o resultado é vazio, sem cair em outra.
+                let mut selected: Vec<&str> = Vec::new();
+                for target in &in_targets {
+                    if is_virtual_all_mailbox(target) {
+                        for b in &present {
+                            if !selected.contains(b) {
+                                selected.push(b);
+                            }
+                        }
+                    } else if let Some(b) = present.iter().find(|b| b.eq_ignore_ascii_case(target))
+                    {
+                        if !selected.contains(b) {
+                            selected.push(b);
+                        }
+                    }
+                }
+                selected
+            };
+
             let mut messages: Vec<MessageEnvelope> = Vec::new();
             let mut indexed_total: u64 = 0;
             let mut grand_total: u64 = 0;
-            for real_box in self.present_indexed_mailboxes() {
+            for real_box in boxes {
                 let res = self
-                    .search_messages_single_box(username, real_box, query)
+                    .search_messages_single_box(username, real_box, &effective_query)
                     .await?;
                 indexed_total += res.sync_status.indexed_count;
                 grand_total += res.sync_status.total_count;
@@ -2805,7 +2862,7 @@ impl MailBackend for MaildirBackend {
             });
         }
 
-        self.search_messages_single_box(username, mailbox, query)
+        self.search_messages_single_box(username, mailbox, &effective_query)
             .await
     }
 

@@ -998,6 +998,14 @@ impl MessageIndex {
                     None
                 }
             }
+            QueryClause::InMailbox(target) => {
+                // O documento conhece a própria caixa; "all" casa tudo.
+                if target == "all" || doc.mailbox.eq_ignore_ascii_case(target) {
+                    Some(0.5)
+                } else {
+                    None
+                }
+            }
             QueryClause::Not(inner) => {
                 if self
                     .evaluate_clause(doc, inner, total_docs, avg_doc_len)
