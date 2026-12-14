@@ -137,6 +137,29 @@ pub fn extract_representative_vector(embeddings: &[(SegmentKind, Vec<f32>)]) -> 
     Some(pooled)
 }
 
+/// Termos de texto livre de uma query parseada: cláusulas `Term` e os ramos
+/// de cláusulas `Or`. Filtros estruturais ficam fora (viram conjunto de
+/// UIDs na recuperação, #192) e termo negado também: termo negado não pode
+/// impulsionar no ranking o documento que deveria excluir.
+fn free_text_terms(clauses: &[lauda_index::QueryClause]) -> Vec<String> {
+    fn collect(clause: &lauda_index::QueryClause, out: &mut Vec<String>) {
+        match clause {
+            lauda_index::QueryClause::Term(t) => out.push(t.clone()),
+            lauda_index::QueryClause::Or(left, right) => {
+                collect(left, out);
+                collect(right, out);
+            }
+            _ => {}
+        }
+    }
+
+    let mut terms = Vec::new();
+    for clause in clauses {
+        collect(clause, &mut terms);
+    }
+    terms
+}
+
 const DEFAULT_MAX_RAM_VECTORS_PER_BOX: usize = 0;
 
 /// Adaptador de persistência SQLite para o índice híbrido (BM25 + Vetores Urupema com reranking sob demanda no SQLite).
@@ -853,13 +876,18 @@ impl SqliteIndexStore {
 
     /// Reranking vetorial sob demanda direto do SQLite (0 MB em RAM), lendo `embeddings_blob`
     /// apenas dos candidatos BM25 (ou dos 200 UIDs mais recentes quando não há termos léxicos).
+    ///
+    /// Retorna pares `(uid, similaridade)` acima do piso
+    /// `lauda_index::MIN_SEMANTIC_SIMILARITY`: sem piso, o top-K incondicional
+    /// devolve vizinhos de consultas sem relação com o corpus (gibberish)
+    /// como se fossem relevantes (#192).
     fn rerank_vectors_from_sqlite(
         &self,
         mailbox: &str,
         candidate_uids: &[u32],
         query_vec: &[f32],
         top_k: usize,
-    ) -> Vec<u32> {
+    ) -> Vec<(u32, f32)> {
         let conn = self.read_conn.lock().unwrap();
         let mut scored: Vec<(u32, f32)> = Vec::new();
 
@@ -924,7 +952,236 @@ impl SqliteIndexStore {
         }
 
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        scored.into_iter().take(top_k).map(|(u, _)| u).collect()
+        scored
+            .into_iter()
+            .filter(|(_, sim)| *sim >= lauda_index::MIN_SEMANTIC_SIMILARITY)
+            .take(top_k)
+            .collect()
+    }
+
+    /// Conjunto de UIDs da caixa que satisfazem todas as cláusulas de filtro
+    /// estrutural da query (`from:`, `subject:`, `has:attachment`, `is:read`,
+    /// `is:unread`, `is:flagged`), avaliadas sobre os metadados indexados
+    /// com a mesma semântica `normalize` + `contains` do pós-filtro.
+    /// Retorna `None` quando a query não tem nenhum filtro estrutural.
+    fn structured_filter_uids(
+        &self,
+        mailbox: &str,
+        parsed: &lauda_index::Query,
+    ) -> Result<Option<HashSet<u32>>, rusqlite::Error> {
+        use lauda_index::QueryClause;
+        let has_filter = parsed.clauses.iter().any(|c| {
+            matches!(
+                c,
+                QueryClause::From(_)
+                    | QueryClause::Subject(_)
+                    | QueryClause::HasAttachment
+                    | QueryClause::IsRead(_)
+                    | QueryClause::IsFlagged(_)
+            )
+        });
+        if !has_filter {
+            return Ok(None);
+        }
+
+        let conn = self.read_conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT uid, sender, subject, is_read, is_flagged, has_attachments
+             FROM indexed_documents WHERE mailbox = ?1",
+        )?;
+        let rows = stmt.query_map(params![mailbox], |row| {
+            Ok((
+                row.get::<_, u32>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)? != 0,
+                row.get::<_, i64>(4)? != 0,
+                row.get::<_, i64>(5)? != 0,
+            ))
+        })?;
+
+        let mut matched = HashSet::new();
+        for r in rows {
+            let (uid, sender, subject, is_read, is_flagged, has_attachments) = r?;
+            let sender_norm = lauda_index::normalize(&sender);
+            let subject_norm = lauda_index::normalize(&subject);
+            let mut ok = true;
+            for clause in &parsed.clauses {
+                let clause_ok = match clause {
+                    QueryClause::From(author) => {
+                        sender_norm.contains(&lauda_index::normalize(author))
+                    }
+                    QueryClause::Subject(subj) => {
+                        subject_norm.contains(&lauda_index::normalize(subj))
+                    }
+                    QueryClause::HasAttachment => has_attachments,
+                    QueryClause::IsRead(read) => is_read == *read,
+                    QueryClause::IsFlagged(flagged) => is_flagged == *flagged,
+                    _ => true,
+                };
+                if !clause_ok {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                matched.insert(uid);
+            }
+        }
+        Ok(Some(matched))
+    }
+
+    /// Canal léxico (BM25 relacional): top 50 UIDs por `SUM(tf)`, já
+    /// restrito ao conjunto de filtros quando presente (#192). O conjunto é
+    /// aplicado em lotes para respeitar o limite de variáveis do SQLite; o
+    /// top-50 global está contido na união dos top-50 de cada lote, porque a
+    /// chave de ordenação (`SUM(tf)`, uid) é por documento.
+    fn lexical_candidates(
+        &self,
+        mailbox: &str,
+        tokens: &[String],
+        filter_uids: Option<&HashSet<u32>>,
+    ) -> Result<Vec<u32>, rusqlite::Error> {
+        const CHUNK: usize = 4000;
+        let chunks: Vec<Vec<u32>> = match filter_uids {
+            Some(set) => {
+                if set.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let all: Vec<u32> = set.iter().copied().collect();
+                all.chunks(CHUNK).map(|c| c.to_vec()).collect()
+            }
+            None => vec![Vec::new()],
+        };
+
+        let conn = self.read_conn.lock().unwrap();
+        let mut scored: Vec<(u32, i64)> = Vec::new();
+
+        for chunk in &chunks {
+            let token_placeholders = tokens
+                .iter()
+                .enumerate()
+                .map(|(i, _)| format!("?{}", i + 2))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let (filter_sql, filter_params): (String, Vec<rusqlite::types::Value>) =
+                if chunk.is_empty() {
+                    (String::new(), Vec::new())
+                } else {
+                    let ph = chunk
+                        .iter()
+                        .enumerate()
+                        .map(|(i, _)| format!("?{}", tokens.len() + 2 + i))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    (
+                        format!(" AND i.uid IN ({})", ph),
+                        chunk.iter().map(|u| (*u as i64).into()).collect(),
+                    )
+                };
+
+            // Otimização canônica (Tickets #113 e #118): busca indexada direta em inverted_index
+            // utilizando covering index explícito para eliminar table lookups e scans desnecessários.
+            let sql_bm25 = format!(
+                "SELECT i.uid, SUM(i.tf) AS score
+                 FROM inverted_index i INDEXED BY idx_inverted_bm25_covering
+                 WHERE i.mailbox = ?1 AND i.term IN ({}){}
+                 GROUP BY i.uid
+                 ORDER BY score DESC, i.uid DESC
+                 LIMIT 50",
+                token_placeholders, filter_sql
+            );
+
+            let mut query_params: Vec<rusqlite::types::Value> =
+                Vec::with_capacity(tokens.len() + 1 + chunk.len());
+            query_params.push(mailbox.to_string().into());
+            for t in tokens {
+                query_params.push(t.clone().into());
+            }
+            query_params.extend(filter_params);
+
+            let mut stmt = conn.prepare(&sql_bm25)?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(query_params.iter()), |row| {
+                Ok((row.get::<_, u32>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            for r in rows {
+                scored.push(r?);
+            }
+        }
+
+        scored.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+        scored.truncate(50);
+        Ok(scored.into_iter().map(|(uid, _)| uid).collect())
+    }
+
+    /// Carrega os envelopes dos UIDs dados a partir dos metadados indexados.
+    fn load_envelopes_by_uids(
+        &self,
+        mailbox: &str,
+        uids: &[u32],
+    ) -> Result<HashMap<u32, MessageEnvelope>, rusqlite::Error> {
+        let mut envelopes_by_uid: HashMap<u32, MessageEnvelope> = HashMap::new();
+        if uids.is_empty() {
+            return Ok(envelopes_by_uid);
+        }
+
+        let uid_placeholders = uids
+            .iter()
+            .enumerate()
+            .map(|(i, _)| format!("?{}", i + 2))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let sql_docs = format!(
+            "SELECT uid, subject, sender, date, is_read, is_flagged, has_attachments,
+                    thread_id, message_id, in_reply_to
+             FROM indexed_documents
+             WHERE mailbox = ?1 AND uid IN ({})",
+            uid_placeholders
+        );
+
+        let mut doc_params: Vec<rusqlite::types::Value> = Vec::with_capacity(uids.len() + 1);
+        doc_params.push(mailbox.to_string().into());
+        for u in uids {
+            doc_params.push((*u as i64).into());
+        }
+
+        let conn = self.read_conn.lock().unwrap();
+        let mut stmt = conn.prepare(&sql_docs)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(doc_params.iter()), |row| {
+            let uid: u32 = row.get(0)?;
+            let subject: String = row.get(1)?;
+            let sender: String = row.get(2)?;
+            let date: String = row.get(3)?;
+            let is_read: bool = row.get::<_, i64>(4)? != 0;
+            let is_flagged: bool = row.get::<_, i64>(5)? != 0;
+            let has_attachments: bool = row.get::<_, i64>(6)? != 0;
+            let thread_id: Option<String> = row.get(7)?;
+            let message_id: Option<String> = row.get(8)?;
+            let in_reply_to: Option<String> = row.get(9)?;
+            Ok((
+                uid,
+                MessageEnvelope {
+                    uid,
+                    subject,
+                    sender,
+                    date,
+                    cc: None,
+                    has_attachments,
+                    is_read,
+                    is_flagged,
+                    crypto_meta: None,
+                    thread_id,
+                    message_id,
+                    in_reply_to,
+                },
+            ))
+        })?;
+
+        for r in rows.flatten() {
+            envelopes_by_uid.insert(r.0, r.1);
+        }
+        Ok(envelopes_by_uid)
     }
 
     /// Executa busca híbrida unificada combinando BM25 textual relacional e proximidade
@@ -949,13 +1206,21 @@ impl SqliteIndexStore {
         provider: &impl lauda_index::EmbeddingProvider,
     ) -> Result<Vec<MessageEnvelope>, rusqlite::Error> {
         let parsed = lauda_index::parse_query(query);
-        let query_vec = provider
-            .try_embed_query(query)
-            .map_err(rusqlite::Error::InvalidParameterName)?;
 
-        // 1. Canal Léxico: Top 50 UIDs via índice invertido relacional (BM25)
+        // 0. Filtros estruturais viram conjunto de UIDs já na recuperação
+        // (#192): antes eles eram aplicados só depois da fusão RRF, sobre o
+        // top-50 fundido, e um remetente fora do top-50 retornava 0.
+        let filter_uids = self.structured_filter_uids(mailbox, &parsed)?;
+
+        // Texto livre = apenas cláusulas Term/Or da query parseada. Os
+        // valores dos filtros (`from:...`, `subject:...`) NÃO entram nos
+        // tokens do BM25 nem no texto embutido, para não poluir os rankings.
+        let free_terms = free_text_terms(&parsed.clauses);
+        let raw_tokens: Vec<String> = free_terms
+            .iter()
+            .flat_map(|t| lauda_index::tokenize(t))
+            .collect();
         // Filtra stop words comuns para evitar ruído falso de preposições no índice invertido
-        let raw_tokens = lauda_index::tokenize(query);
         let meaningful_tokens: Vec<String> = raw_tokens
             .iter()
             .filter(|t| !lauda_index::is_stop_word(t))
@@ -966,61 +1231,82 @@ impl SqliteIndexStore {
         } else {
             meaningful_tokens
         };
-        let mut lexical_uids: Vec<u32> = Vec::new();
+        let semantic_text = free_terms.join(" ");
 
-        if !tokens.is_empty() {
-            let conn = self.read_conn.lock().unwrap();
-            let placeholders = tokens
+        // Consulta só com filtros (sem texto livre): retorna os documentos
+        // do filtro por recência, sem passar pelos canais de ranking.
+        if tokens.is_empty()
+            && let Some(uids) = &filter_uids
+        {
+            let mut ordered: Vec<u32> = uids.iter().copied().collect();
+            ordered.sort_unstable_by(|a, b| b.cmp(a));
+            ordered.truncate(limit);
+            let mut by_uid = self.load_envelopes_by_uids(mailbox, &ordered)?;
+            return Ok(ordered
                 .iter()
-                .enumerate()
-                .map(|(i, _)| format!("?{}", i + 2))
-                .collect::<Vec<_>>()
-                .join(", ");
-
-            // Otimização canônica (Tickets #113 e #118): busca indexada direta em inverted_index
-            // utilizando covering index explícito para eliminar table lookups e scans desnecessários.
-            let sql_bm25 = format!(
-                "SELECT i.uid
-                 FROM inverted_index i INDEXED BY idx_inverted_bm25_covering
-                 WHERE i.mailbox = ?1 AND i.term IN ({})
-                 GROUP BY i.uid
-                 ORDER BY SUM(i.tf) DESC, i.uid DESC
-                 LIMIT 50",
-                placeholders
-            );
-
-            let mut params: Vec<rusqlite::types::Value> = Vec::with_capacity(tokens.len() + 1);
-            params.push(mailbox.to_string().into());
-            for t in &tokens {
-                params.push(t.clone().into());
-            }
-
-            if let Ok(mut stmt) = conn.prepare(&sql_bm25)
-                && let Ok(rows) = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
-                    row.get::<_, u32>(0)
-                })
-            {
-                lexical_uids = rows.flatten().collect();
-            }
+                .filter_map(|uid| by_uid.remove(uid))
+                .collect());
         }
 
-        // 2. Canal Semântico: usa FlatVectorIndex em RAM se habilitado; caso contrário faz rerank sob demanda direto do SQLite
-        let ram_semantic: Option<Vec<u32>> = {
-            let indexes = self.vector_indexes.read().unwrap();
-            indexes
-                .get(mailbox)
-                .filter(|idx| !idx.is_empty())
-                .map(|idx| {
-                    idx.search_knn(&query_vec, 50)
+        // 1. Canal Léxico: Top 50 UIDs via índice invertido relacional (BM25),
+        // já restrito ao conjunto dos filtros quando eles existem.
+        let lexical_uids = if tokens.is_empty() {
+            Vec::new()
+        } else {
+            self.lexical_candidates(mailbox, &tokens, filter_uids.as_ref())?
+        };
+
+        // 2. Canal Semântico: usa FlatVectorIndex em RAM se habilitado; caso contrário faz rerank sob demanda direto do SQLite.
+        // Só roda com texto livre, e o embedding usa o texto livre (sem os
+        // filtros). Resultados abaixo de MIN_SEMANTIC_SIMILARITY são ruído e
+        // ficam fora dos dois caminhos (#192).
+        let mut semantic_uids: Vec<u32> = Vec::new();
+        if !semantic_text.is_empty() && !filter_uids.as_ref().is_some_and(|s| s.is_empty()) {
+            let query_vec = provider
+                .try_embed_query(&semantic_text)
+                .map_err(rusqlite::Error::InvalidParameterName)?;
+
+            let ram_semantic: Option<Vec<u32>> = {
+                let indexes = self.vector_indexes.read().unwrap();
+                indexes
+                    .get(mailbox)
+                    .filter(|idx| !idx.is_empty())
+                    .map(|idx| {
+                        // Com filtro, varre o conjunto filtrado inteiro:
+                        // o top-50 global sufocaria remetentes específicos.
+                        let k = filter_uids
+                            .as_ref()
+                            .map(|s| s.len())
+                            .unwrap_or(50)
+                            .max(50)
+                            .min(idx.len());
+                        idx.search_knn(&query_vec, k)
+                            .into_iter()
+                            .filter(|(_, score)| *score >= lauda_index::MIN_SEMANTIC_SIMILARITY)
+                            .filter(|(uid, _)| {
+                                filter_uids
+                                    .as_ref()
+                                    .map(|s| s.contains(uid))
+                                    .unwrap_or(true)
+                            })
+                            .map(|(uid, _)| uid)
+                            .collect()
+                    })
+            };
+            semantic_uids = match ram_semantic {
+                Some(uids) => uids,
+                None => {
+                    let candidates: Vec<u32> = match &filter_uids {
+                        Some(set) => set.iter().copied().collect(),
+                        None => lexical_uids.clone(),
+                    };
+                    self.rerank_vectors_from_sqlite(mailbox, &candidates, &query_vec, 50)
                         .into_iter()
-                        .map(|(uid, _score)| uid)
+                        .map(|(uid, _)| uid)
                         .collect()
-                })
-        };
-        let semantic_uids: Vec<u32> = match ram_semantic {
-            Some(uids) => uids,
-            None => self.rerank_vectors_from_sqlite(mailbox, &lexical_uids, &query_vec, 50),
-        };
+                }
+            };
+        }
 
         // 3. Fusão RRF harmônica dos dois canais independentes
         let fused = lauda_index::reciprocal_rank_fusion(&lexical_uids, &semantic_uids, 60.0);
@@ -1067,66 +1353,7 @@ impl SqliteIndexStore {
             .collect();
 
         // 4. Carrega metadados pontuais apenas dos finalistas sem scan de tabela
-        let uid_placeholders = candidate_uids
-            .iter()
-            .enumerate()
-            .map(|(i, _)| format!("?{}", i + 2))
-            .collect::<Vec<_>>()
-            .join(", ");
-
-        let sql_docs = format!(
-            "SELECT uid, subject, sender, date, is_read, is_flagged, has_attachments,
-                    thread_id, message_id, in_reply_to
-             FROM indexed_documents
-             WHERE mailbox = ?1 AND uid IN ({})",
-            uid_placeholders
-        );
-
-        let mut doc_params: Vec<rusqlite::types::Value> =
-            Vec::with_capacity(candidate_uids.len() + 1);
-        doc_params.push(mailbox.to_string().into());
-        for u in &candidate_uids {
-            doc_params.push((*u as i64).into());
-        }
-
-        let mut envelopes_by_uid: HashMap<u32, MessageEnvelope> = HashMap::new();
-        {
-            let conn = self.read_conn.lock().unwrap();
-            let mut stmt = conn.prepare(&sql_docs)?;
-            let rows = stmt.query_map(rusqlite::params_from_iter(doc_params.iter()), |row| {
-                let uid: u32 = row.get(0)?;
-                let subject: String = row.get(1)?;
-                let sender: String = row.get(2)?;
-                let date: String = row.get(3)?;
-                let is_read: bool = row.get::<_, i64>(4)? != 0;
-                let is_flagged: bool = row.get::<_, i64>(5)? != 0;
-                let has_attachments: bool = row.get::<_, i64>(6)? != 0;
-                let thread_id: Option<String> = row.get(7)?;
-                let message_id: Option<String> = row.get(8)?;
-                let in_reply_to: Option<String> = row.get(9)?;
-                Ok((
-                    uid,
-                    MessageEnvelope {
-                        uid,
-                        subject,
-                        sender,
-                        date,
-                        cc: None,
-                        has_attachments,
-                        is_read,
-                        is_flagged,
-                        crypto_meta: None,
-                        thread_id,
-                        message_id,
-                        in_reply_to,
-                    },
-                ))
-            })?;
-
-            for r in rows.flatten() {
-                envelopes_by_uid.insert(r.0, r.1);
-            }
-        }
+        let mut envelopes_by_uid = self.load_envelopes_by_uids(mailbox, &candidate_uids)?;
 
         // 5. Aplica filtros estruturais de Query e preserva a ordem exata do RRF
         let mut final_results = Vec::new();
