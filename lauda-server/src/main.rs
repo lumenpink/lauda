@@ -4,16 +4,53 @@ use lauda_server::adapters::http::app_router_with_events_and_tokens;
 use lauda_server::adapters::{InMemoryMailBackend, SqliteServiceTokenStore};
 use lauda_types::ServiceTokenScope;
 
+/// Caminho da base de tokens em arquivo, ou `None` quando o store é em memória.
+fn tokens_store_path(maildir_path: Option<&std::path::PathBuf>) -> Option<std::path::PathBuf> {
+    if let Ok(custom_path) = std::env::var("LAUDA_TOKENS_DB_PATH") {
+        return Some(std::path::PathBuf::from(custom_path));
+    }
+    maildir_path.map(|dir| dir.join(".lauda_tokens.db"))
+}
+
 fn resolve_tokens_store(maildir_path: Option<&std::path::PathBuf>) -> Arc<SqliteServiceTokenStore> {
-    let store = if let Ok(custom_path) = std::env::var("LAUDA_TOKENS_DB_PATH") {
-        SqliteServiceTokenStore::open(custom_path)
-    } else if let Some(dir) = maildir_path {
-        SqliteServiceTokenStore::open(dir.join(".lauda_tokens.db"))
-    } else {
-        SqliteServiceTokenStore::in_memory()
+    let store = match tokens_store_path(maildir_path) {
+        Some(path) => SqliteServiceTokenStore::open(path),
+        None => SqliteServiceTokenStore::in_memory(),
     }
     .expect("Falha ao inicializar SqliteServiceTokenStore");
     Arc::new(store)
+}
+
+/// Registra em log qual base de tokens o servidor abriu e quantos tokens
+/// ativos ela contém (ticket #190). Sem isto, um 401 por "base errada/vazia"
+/// ou por erro de leitura é indistinguível de "token inexistente" — e o
+/// fallback em memória vira uma armadilha silenciosa. Nenhum valor ou hash de
+/// token é registrado, só o caminho da base e a contagem.
+fn log_tokens_store_status(
+    store: &SqliteServiceTokenStore,
+    maildir_path: Option<&std::path::PathBuf>,
+) {
+    match (tokens_store_path(maildir_path), store.count_active_tokens()) {
+        (Some(path), Ok(active)) => {
+            tracing::info!(
+                "lauda-server: base de tokens de serviço aberta em {} ({} token(s) ativo(s))",
+                path.display(),
+                active
+            );
+        }
+        (None, Ok(active)) => {
+            tracing::warn!(
+                "lauda-server: ATENÇÃO: base de tokens de serviço EM MEMÓRIA ({} token(s) ativo(s)); nenhum token persiste entre reinícios",
+                active
+            );
+        }
+        (_, Err(e)) => {
+            tracing::error!(
+                "lauda-server: não foi possível contar os tokens de serviço ativos da base aberta: {}",
+                e
+            );
+        }
+    }
 }
 
 fn next_flag_value(args: &[String], idx: &mut usize, flag: &str) -> Result<String, String> {
@@ -156,6 +193,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let tokens_store = resolve_tokens_store(maildir_path.as_ref());
+    log_tokens_store_status(&tokens_store, maildir_path.as_ref());
     let (events_tx, _) = tokio::sync::broadcast::channel(128);
 
     let backend: Arc<dyn lauda_server::domain::ports::MailBackend> = if let Some(path) =

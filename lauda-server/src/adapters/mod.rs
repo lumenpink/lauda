@@ -21,4 +21,4 @@ pub use maildir::MaildirBackend;
 pub use sqlite_calendar::SqliteCalendarStore;
 pub use sqlite_contacts::SqliteContactsStore;
 pub use sqlite_index::{ReconcileResult, SqliteIndexStore};
-pub use sqlite_tokens::{ServiceTokenAuditEntry, SqliteServiceTokenStore};
+pub use sqlite_tokens::{ServiceTokenAuditEntry, SqliteServiceTokenStore, TokenVerifyOutcome};
