@@ -38,6 +38,8 @@ fn test_sqlite_concurrent_read_during_write() {
         sender_terms,
         term_frequencies: tf,
         doc_len: 20,
+        recipients_to: String::new(),
+        recipients_cc: String::new(),
         segment_embeddings: vec![],
     };
 
@@ -68,6 +70,8 @@ fn test_sqlite_concurrent_read_during_write() {
                 sender_terms: HashSet::new(),
                 term_frequencies: tf,
                 doc_len: 10,
+                recipients_to: String::new(),
+                recipients_cc: String::new(),
                 segment_embeddings: vec![],
             };
             store_writer
@@ -134,6 +138,8 @@ fn test_sqlite_read_does_not_block_on_held_write_lock() {
         sender_terms,
         term_frequencies: tf,
         doc_len: 15,
+        recipients_to: String::new(),
+        recipients_cc: String::new(),
         segment_embeddings: vec![],
     };
     store

@@ -597,6 +597,66 @@ impl MaildirBackend {
         marked
     }
 
+    /// Backfill único de `recipients_to`/`recipients_cc` nos documentos
+    /// indexados antes de as colunas existirem (#192). Mesmo desenho do
+    /// backfill do Autocrypt: varre os arquivos das caixas indexadas
+    /// parseando só os headers (primeiros 256 KB) e grava os destinatários
+    /// via UPDATE pontual, em lotes com respiro entre eles. Idempotente e
+    /// com a flag persistida `recipients_backfill_done` em `index_meta`;
+    /// se o processo cair no meio, a próxima subida refaz do início sem
+    /// dano (a indexação contínua grava o mesmo valor do mesmo arquivo).
+    /// Retorna quantos documentos ganharam destinatários nesta execução.
+    pub async fn backfill_recipients_once(&self) -> usize {
+        use std::io::Read as _;
+        const FLAG: &str = "recipients_backfill_done";
+        let Some(ref store) = self.sqlite_index else {
+            return 0;
+        };
+        if store.meta_flag(FLAG) {
+            return 0;
+        }
+        let mut updated = 0usize;
+        for mailbox in INDEXED_MAILBOXES {
+            let Ok(dir) = self.resolve_mailbox_dir(mailbox) else {
+                continue;
+            };
+            let (_, uid_to_prefix) = self.load_uid_maps(&dir);
+            let mut uids: Vec<u32> = uid_to_prefix.keys().copied().collect();
+            uids.sort_unstable();
+            for chunk in uids.chunks(200) {
+                for &uid in chunk {
+                    let Some((path, _, _, _)) = Self::find_message_file_static(&dir, uid) else {
+                        continue;
+                    };
+                    let Ok(file) = std::fs::File::open(&path) else {
+                        continue;
+                    };
+                    let mut bytes = Vec::new();
+                    if file.take(256 * 1024).read_to_end(&mut bytes).is_err() {
+                        continue;
+                    }
+                    if let Some(parsed) = MessageParser::default().parse_headers(&bytes) {
+                        let (to, cc) = Self::recipients_from_headers(&parsed);
+                        if (!to.is_empty() || !cc.is_empty())
+                            && store.update_recipients(mailbox, uid, &to, &cc).is_ok()
+                        {
+                            updated += 1;
+                        }
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+        }
+        let _ = store.set_meta_flag(FLAG);
+        if updated > 0 {
+            tracing::info!(
+                "Backfill de destinatários concluído: {} documentos atualizados",
+                updated
+            );
+        }
+        updated
+    }
+
     /// Dispara o indexador contínuo em segundo plano para manter a base vetorial SQLite
     /// estritamente sincronizada com os e-mails na pasta Maildir em tempo real.
     pub fn start_continuous_indexer(self: Arc<Self>, interval_secs: u64) {
@@ -658,6 +718,16 @@ impl MaildirBackend {
                 let backend = self.clone();
                 tokio::spawn(async move {
                     backend.backfill_autocrypt_once().await;
+                });
+            }
+
+            // Backfill único dos destinatários (To/Cc) dos documentos
+            // indexados antes de as colunas existirem (#192): mesmo
+            // desenho, tarefa separada ao lado da do Autocrypt.
+            {
+                let backend = self.clone();
+                tokio::spawn(async move {
+                    backend.backfill_recipients_once().await;
                 });
             }
 
@@ -1005,6 +1075,61 @@ impl MaildirBackend {
         }
     }
 
+    /// Formata TODOS os endereços de um header de destinatários
+    /// (`To`/`Cc`), unidos por ", ". Diferente de `format_address` (que
+    /// fica com o primeiro, suficiente para remetente), o índice de
+    /// destinatários dos filtros `to:`/`cc:` precisa da lista inteira:
+    /// com só o primeiro, destinatário em segunda posição não casaria
+    /// nunca (#192). Endereços vazios são omitidos.
+    fn format_address_list(addr: &Address) -> String {
+        fn one(
+            name: &Option<std::borrow::Cow<'_, str>>,
+            email: &Option<std::borrow::Cow<'_, str>>,
+        ) -> Option<String> {
+            match (name, email) {
+                (Some(name), Some(email)) => Some(format!("{} <{}>", name, email)),
+                (None, Some(email)) => Some(email.to_string()),
+                (Some(name), None) => Some(name.to_string()),
+                _ => None,
+            }
+        }
+        let mut parts: Vec<String> = Vec::new();
+        match addr {
+            Address::List(list) => {
+                for item in list {
+                    if let Some(s) = one(&item.name, &item.address) {
+                        parts.push(s);
+                    }
+                }
+            }
+            Address::Group(groups) => {
+                for grp in groups {
+                    for item in &grp.addresses {
+                        if let Some(s) = one(&item.name, &item.address) {
+                            parts.push(s);
+                        }
+                    }
+                }
+            }
+        }
+        parts.join(", ")
+    }
+
+    /// Destinatários (To, Cc) formatados de uma mensagem parseada, para as
+    /// colunas `recipients_to`/`recipients_cc` do índice (#192). String
+    /// vazia quando o header não existe.
+    fn recipients_from_headers(parsed: &mail_parser::Message) -> (String, String) {
+        let to = parsed
+            .to()
+            .map(Self::format_address_list)
+            .unwrap_or_default();
+        let cc = parsed
+            .cc()
+            .map(Self::format_address_list)
+            .unwrap_or_default();
+        (to, cc)
+    }
+
     /// Separa "Nome <email>" em (nome, email); sem colchetes, tudo é email.
     fn parse_name_email(formatted: &str) -> (Option<String>, String) {
         if formatted.contains('<') && formatted.contains('>') {
@@ -1236,7 +1361,17 @@ impl MaildirBackend {
             .date()
             .map(|d| d.to_rfc3339())
             .unwrap_or_else(|| "2026-10-05T00:00:00Z".to_string());
-        let cc = parsed.cc().map(Self::format_address);
+        let (to_list, cc_list) = Self::recipients_from_headers(&parsed);
+        let to = if to_list.is_empty() {
+            None
+        } else {
+            Some(to_list)
+        };
+        let cc = if cc_list.is_empty() {
+            None
+        } else {
+            Some(cc_list)
+        };
 
         let mut crypto_meta = Self::extract_crypto_meta_from_headers(&parsed);
 
@@ -1341,6 +1476,7 @@ impl MaildirBackend {
             date,
             is_read,
             is_flagged,
+            to,
             cc,
             has_attachments,
             crypto_meta,
@@ -1386,7 +1522,17 @@ impl MaildirBackend {
             .date()
             .map(|d| d.to_rfc3339())
             .unwrap_or_else(|| "2026-10-05T00:00:00Z".to_string());
-        let cc = parsed.cc().map(Self::format_address);
+        let (to_list, cc_list) = Self::recipients_from_headers(&parsed);
+        let to = if to_list.is_empty() {
+            None
+        } else {
+            Some(to_list)
+        };
+        let cc = if cc_list.is_empty() {
+            None
+        } else {
+            Some(cc_list)
+        };
         let has_attachments = parsed.attachment_count() > 0;
         let (message_id, in_reply_to, references) =
             crate::domain::threading::extract_threading_headers(&parsed);
@@ -1433,6 +1579,7 @@ impl MaildirBackend {
                 date,
                 is_read,
                 is_flagged,
+                to,
                 cc,
                 has_attachments,
                 crypto_meta,
@@ -1619,6 +1766,8 @@ impl MaildirBackend {
                             sender_terms: std::collections::HashSet::new(),
                             term_frequencies: std::collections::HashMap::new(),
                             doc_len: 0,
+                            recipients_to: Self::recipients_from_headers(&parsed).0,
+                            recipients_cc: Self::recipients_from_headers(&parsed).1,
                             segment_embeddings: Vec::new(),
                         };
                         let _ = store.save_document_full(
@@ -1791,7 +1940,17 @@ impl MailBackend for MaildirBackend {
                     datetime.to_rfc3339()
                 });
 
-                let cc = parsed.cc().map(Self::format_address);
+                let (to_list, cc_list) = Self::recipients_from_headers(&parsed);
+                let to = if to_list.is_empty() {
+                    None
+                } else {
+                    Some(to_list)
+                };
+                let cc = if cc_list.is_empty() {
+                    None
+                } else {
+                    Some(cc_list)
+                };
                 let has_attachments = parsed
                     .content_type()
                     .map(|ct| {
@@ -1821,6 +1980,7 @@ impl MailBackend for MaildirBackend {
                     date,
                     is_read,
                     is_flagged,
+                    to,
                     cc,
                     has_attachments,
                     crypto_meta,
@@ -2329,6 +2489,8 @@ impl MailBackend for MaildirBackend {
                     sender_terms: std::collections::HashSet::new(),
                     term_frequencies: std::collections::HashMap::new(),
                     doc_len: 0,
+                    recipients_to: Self::recipients_from_headers(&parsed).0,
+                    recipients_cc: Self::recipients_from_headers(&parsed).1,
                     segment_embeddings: Vec::new(),
                 };
                 let _ = store.save_document_full(

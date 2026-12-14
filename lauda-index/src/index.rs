@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::parser::{Query, QueryClause, parse_query};
+use crate::parser::{Query, QueryClause, normalize_filter_date, parse_query};
 use crate::scorer::{cosine_similarity, levenshtein_distance, score_bm25};
 use crate::tokenizer::{normalize, tokenize};
 use crate::vector_index::reciprocal_rank_fusion;
@@ -398,6 +398,13 @@ pub struct IndexedDoc {
     pub is_read: bool,
     pub is_flagged: bool,
     pub has_attachments: bool,
+    /// Destinatários diretos (To) formatados, para o filtro `to:` (#192).
+    /// `#[serde(default)]`: índices persistidos antes do campo carregam vazio.
+    #[serde(default)]
+    pub recipients_to: String,
+    /// Destinatários em cópia (Cc) formatados, para o filtro `cc:` (#192).
+    #[serde(default)]
+    pub recipients_cc: String,
     /// Termos normalizados do assunto
     pub subject_terms: HashSet<String>,
     /// Termos normalizados do remetente
@@ -407,6 +414,14 @@ pub struct IndexedDoc {
     pub doc_len: usize,
     #[serde(default, with = "segment_embeddings_serde")]
     pub segment_embeddings: Vec<(SegmentKind, Vec<f32>)>,
+}
+
+/// Dia civil ("AAAA-MM-DD") de uma data de documento em RFC 3339, quando o
+/// prefixo é uma data válida; usado pelos filtros `since:`/`before:` no
+/// caminho em memória (#192).
+fn doc_date_day(date: &str) -> Option<String> {
+    let prefix = date.get(..10)?;
+    normalize_filter_date(prefix)
 }
 
 /// Motor de índice invertido com suporte a BM25 e fuzzy search.
@@ -536,6 +551,8 @@ impl MessageIndex {
             is_read: msg.envelope.is_read,
             is_flagged: msg.envelope.is_flagged,
             has_attachments: msg.envelope.has_attachments,
+            recipients_to: msg.envelope.to.clone().unwrap_or_default(),
+            recipients_cc: msg.envelope.cc.clone().unwrap_or_default(),
             subject_terms: subject_tokens.into_iter().collect(),
             sender_terms: sender_tokens.into_iter().collect(),
             term_frequencies,
@@ -917,9 +934,40 @@ impl MessageIndex {
                     None
                 }
             }
-            QueryClause::To(_recipient) => {
-                // Pode expandir com campo destinatário se presente no envelope
-                Some(1.0)
+            QueryClause::To(recipient) => {
+                let recipient_norm = normalize(recipient);
+                if normalize(&doc.recipients_to).contains(&recipient_norm) {
+                    Some(2.0)
+                } else {
+                    None
+                }
+            }
+            QueryClause::Cc(recipient) => {
+                let recipient_norm = normalize(recipient);
+                if normalize(&doc.recipients_cc).contains(&recipient_norm) {
+                    Some(2.0)
+                } else {
+                    None
+                }
+            }
+            QueryClause::Since(date) => {
+                // Comparação pelo dia civil escrito na data do documento
+                // (prefixo AAAA-MM-DD do RFC 3339): o caminho em memória é
+                // fallback local; o pipeline SQLite compara instantes.
+                let day = doc_date_day(&doc.date)?;
+                if day.as_str() >= date.as_str() {
+                    Some(0.5)
+                } else {
+                    None
+                }
+            }
+            QueryClause::Before(date) => {
+                let day = doc_date_day(&doc.date)?;
+                if day.as_str() < date.as_str() {
+                    Some(0.5)
+                } else {
+                    None
+                }
             }
             QueryClause::Subject(subj) => {
                 let subj_norm = normalize(subj);

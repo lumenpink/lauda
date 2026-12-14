@@ -143,6 +143,8 @@ async fn test_backfill_autocrypt_documento_preexistente() {
         sender_terms: Default::default(),
         term_frequencies: Default::default(),
         doc_len: 0,
+        recipients_to: String::new(),
+        recipients_cc: String::new(),
         segment_embeddings: Vec::new(),
     };
     store.save_document("INBOX", &doc, 0).expect("save doc");

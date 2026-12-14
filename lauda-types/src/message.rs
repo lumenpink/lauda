@@ -61,6 +61,9 @@ pub struct MessageEnvelope {
     pub is_read: bool,
     /// Flag booleana de mensagem marcada (\Flagged).
     pub is_flagged: bool,
+    /// Destinatários diretos (To) formatados ("Nome <email>", lista com ", ").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
     /// Destinatários em cópia (CC).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cc: Option<String>,

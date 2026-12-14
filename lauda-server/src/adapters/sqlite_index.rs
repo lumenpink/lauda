@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use lauda_index::{FlatVectorIndex, IndexedDoc, MessageIndex};
 use lauda_types::{MailboxSyncStatus, MessageEnvelope};
 use rusqlite::{Connection, params};
@@ -160,6 +160,96 @@ fn free_text_terms(clauses: &[lauda_index::QueryClause]) -> Vec<String> {
     terms
 }
 
+/// Metadados normalizados de um documento para avaliação dos filtros
+/// estruturais na recuperação (#192). A normalização acontece uma vez por
+/// documento, não por cláusula.
+struct FilterDocMeta {
+    uid: u32,
+    sender_norm: String,
+    subject_norm: String,
+    recipients_to_norm: String,
+    recipients_cc_norm: String,
+    date: String,
+    is_read: bool,
+    is_flagged: bool,
+    has_attachments: bool,
+}
+
+/// A cláusula é filtro estrutural avaliável na recuperação? `Not(...)` só
+/// conta quando o interior é estrutural: negar termo livre continua fora
+/// do conjunto de filtros (comportamento pré-existente, #192).
+fn is_structural_clause(clause: &lauda_index::QueryClause) -> bool {
+    use lauda_index::QueryClause;
+    match clause {
+        QueryClause::From(_)
+        | QueryClause::To(_)
+        | QueryClause::Cc(_)
+        | QueryClause::Subject(_)
+        | QueryClause::Since(_)
+        | QueryClause::Before(_)
+        | QueryClause::HasAttachment
+        | QueryClause::IsRead(_)
+        | QueryClause::IsFlagged(_) => true,
+        QueryClause::Not(inner) => is_structural_clause(inner),
+        _ => false,
+    }
+}
+
+/// Avalia uma cláusula contra os metadados do documento. `None` = cláusula
+/// não estrutural (não restringe o conjunto de filtros).
+fn structural_clause_matches(
+    clause: &lauda_index::QueryClause,
+    meta: &FilterDocMeta,
+) -> Option<bool> {
+    use lauda_index::QueryClause;
+    match clause {
+        QueryClause::From(v) => Some(meta.sender_norm.contains(&lauda_index::normalize(v))),
+        QueryClause::To(v) => Some(meta.recipients_to_norm.contains(&lauda_index::normalize(v))),
+        QueryClause::Cc(v) => Some(meta.recipients_cc_norm.contains(&lauda_index::normalize(v))),
+        QueryClause::Subject(v) => Some(meta.subject_norm.contains(&lauda_index::normalize(v))),
+        QueryClause::HasAttachment => Some(meta.has_attachments),
+        QueryClause::IsRead(read) => Some(meta.is_read == *read),
+        QueryClause::IsFlagged(flagged) => Some(meta.is_flagged == *flagged),
+        // Data sem parse no documento não casa filtro de data (falha fechada
+        // para o filtro, igual ao remetente que não contém o valor).
+        QueryClause::Since(date) => {
+            Some(match (doc_date_ts(&meta.date), filter_day_start_ts(date)) {
+                (Some(ts), Some(start)) => ts >= start,
+                _ => false,
+            })
+        }
+        QueryClause::Before(date) => {
+            Some(match (doc_date_ts(&meta.date), filter_day_start_ts(date)) {
+                (Some(ts), Some(start)) => ts < start,
+                _ => false,
+            })
+        }
+        QueryClause::Not(inner) => structural_clause_matches(inner, meta).map(|m| !m),
+        _ => None,
+    }
+}
+
+/// Instante (epoch, UTC) do início do dia de uma data de filtro já
+/// normalizada pelo parser ("AAAA-MM-DD"). `since:` inclui o dia
+/// (`ts >= início`), `before:` exclui (`ts < início`): o intervalo
+/// `since:X before:Y` é [X, Y), sem sobreposição nem buraco.
+fn filter_day_start_ts(date: &str) -> Option<i64> {
+    let naive = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+    Some(naive.and_hms_opt(0, 0, 0)?.and_utc().timestamp())
+}
+
+/// Instante (epoch, UTC) da data de um documento indexado. O formato
+/// gravado na indexação é RFC 3339; RFC 2822 entra como reserva, os mesmos
+/// dois formatos que `get_recent_slice` já aceita.
+fn doc_date_ts(date: &str) -> Option<i64> {
+    if let Ok(d) = DateTime::parse_from_rfc3339(date) {
+        return Some(d.timestamp());
+    }
+    DateTime::parse_from_rfc2822(date)
+        .ok()
+        .map(|d| d.timestamp())
+}
+
 const DEFAULT_MAX_RAM_VECTORS_PER_BOX: usize = 0;
 
 /// Adaptador de persistência SQLite para o índice híbrido (BM25 + Vetores Urupema com reranking sob demanda no SQLite).
@@ -305,6 +395,26 @@ impl SqliteIndexStore {
         Ok(())
     }
 
+    /// Grava os destinatários (To/Cc) de um documento já indexado
+    /// (backfill #192). UPDATE pontual, sem tocar nas demais colunas:
+    /// seguro rodar concorrente com a indexação, que grava o mesmo valor
+    /// a partir do mesmo arquivo.
+    pub fn update_recipients(
+        &self,
+        mailbox: &str,
+        uid: u32,
+        recipients_to: &str,
+        recipients_cc: &str,
+    ) -> Result<(), rusqlite::Error> {
+        let conn = self.write_conn.lock().unwrap();
+        conn.execute(
+            "UPDATE indexed_documents SET recipients_to = ?1, recipients_cc = ?2 \
+             WHERE mailbox = ?3 AND uid = ?4",
+            params![recipients_to, recipients_cc, mailbox, uid],
+        )?;
+        Ok(())
+    }
+
     /// Flag persistida em `index_meta` (ex.: backfill único já concluído).
     pub fn meta_flag(&self, key: &str) -> bool {
         let conn = self.read_conn.lock().unwrap();
@@ -370,6 +480,12 @@ impl SqliteIndexStore {
             // Header Autocrypt type=p do remetente (#179): contatos agregados
             // do índice preservam has_autocrypt sem varrer o Maildir.
             "ALTER TABLE indexed_documents ADD COLUMN has_autocrypt INTEGER NOT NULL DEFAULT 0",
+            // Destinatários To/Cc dos headers (#192): sem coluna própria, o
+            // filtro `to:` não tinha onde consultar — o parser já produzia a
+            // cláusula, mas ela era ignorada na recuperação. Documento antigo
+            // nasce com '' e o backfill único preenche a partir dos arquivos.
+            "ALTER TABLE indexed_documents ADD COLUMN recipients_to TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE indexed_documents ADD COLUMN recipients_cc TEXT NOT NULL DEFAULT ''",
         ] {
             let _ = conn.execute(alter_sql, []);
         }
@@ -550,8 +666,9 @@ impl SqliteIndexStore {
             "INSERT OR REPLACE INTO indexed_documents (
                 mailbox, uid, mtime, subject, sender, date,
                 is_read, is_flagged, has_attachments, doc_len,
-                terms_json, embeddings_blob, has_autocrypt
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                terms_json, embeddings_blob, has_autocrypt,
+                recipients_to, recipients_cc
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 mailbox,
                 doc.uid,
@@ -566,6 +683,8 @@ impl SqliteIndexStore {
                 terms_json,
                 embeddings_blob,
                 if has_autocrypt { 1 } else { 0 },
+                doc.recipients_to,
+                doc.recipients_cc,
             ],
         )?;
 
@@ -704,7 +823,7 @@ impl SqliteIndexStore {
         let conn = self.read_conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT uid, subject, sender, date, is_read, is_flagged, has_attachments,
-                    doc_len, terms_json, embeddings_blob
+                    doc_len, terms_json, embeddings_blob, recipients_to, recipients_cc
              FROM indexed_documents WHERE mailbox = ?1",
         )?;
 
@@ -721,6 +840,8 @@ impl SqliteIndexStore {
             let doc_len: usize = row.get::<_, i64>(7)? as usize;
             let terms_json: String = row.get(8)?;
             let embeddings_blob: Vec<u8> = row.get(9)?;
+            let recipients_to: String = row.get(10)?;
+            let recipients_cc: String = row.get(11)?;
             Ok((
                 uid,
                 subject,
@@ -732,6 +853,8 @@ impl SqliteIndexStore {
                 doc_len,
                 terms_json,
                 embeddings_blob,
+                recipients_to,
+                recipients_cc,
             ))
         })?;
 
@@ -747,6 +870,8 @@ impl SqliteIndexStore {
                 doc_len,
                 terms_json,
                 embeddings_blob,
+                recipients_to,
+                recipients_cc,
             ) = r?;
 
             let term_frequencies: HashMap<String, u32> =
@@ -769,6 +894,8 @@ impl SqliteIndexStore {
                 is_read,
                 is_flagged,
                 has_attachments,
+                recipients_to,
+                recipients_cc,
                 subject_terms,
                 sender_terms,
                 term_frequencies,
@@ -856,6 +983,7 @@ impl SqliteIndexStore {
                 subject,
                 sender,
                 date,
+                to: None,
                 cc: None,
                 has_attachments,
                 is_read,
@@ -960,72 +1088,49 @@ impl SqliteIndexStore {
     }
 
     /// Conjunto de UIDs da caixa que satisfazem todas as cláusulas de filtro
-    /// estrutural da query (`from:`, `subject:`, `has:attachment`, `is:read`,
-    /// `is:unread`, `is:flagged`), avaliadas sobre os metadados indexados
-    /// com a mesma semântica `normalize` + `contains` do pós-filtro.
+    /// estrutural da query (`from:`, `to:`, `cc:`, `subject:`, `since:`,
+    /// `before:`, `has:attachment`, `is:read`, `is:unread`, `is:flagged` e
+    /// negações dessas), avaliadas sobre os metadados indexados com a mesma
+    /// semântica `normalize` + `contains` do pós-filtro.
     /// Retorna `None` quando a query não tem nenhum filtro estrutural.
     fn structured_filter_uids(
         &self,
         mailbox: &str,
         parsed: &lauda_index::Query,
     ) -> Result<Option<HashSet<u32>>, rusqlite::Error> {
-        use lauda_index::QueryClause;
-        let has_filter = parsed.clauses.iter().any(|c| {
-            matches!(
-                c,
-                QueryClause::From(_)
-                    | QueryClause::Subject(_)
-                    | QueryClause::HasAttachment
-                    | QueryClause::IsRead(_)
-                    | QueryClause::IsFlagged(_)
-            )
-        });
-        if !has_filter {
+        if !parsed.clauses.iter().any(is_structural_clause) {
             return Ok(None);
         }
 
         let conn = self.read_conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT uid, sender, subject, is_read, is_flagged, has_attachments
+            "SELECT uid, sender, subject, is_read, is_flagged, has_attachments,
+                    recipients_to, recipients_cc, date
              FROM indexed_documents WHERE mailbox = ?1",
         )?;
         let rows = stmt.query_map(params![mailbox], |row| {
-            Ok((
-                row.get::<_, u32>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, i64>(3)? != 0,
-                row.get::<_, i64>(4)? != 0,
-                row.get::<_, i64>(5)? != 0,
-            ))
+            Ok(FilterDocMeta {
+                uid: row.get(0)?,
+                sender_norm: lauda_index::normalize(&row.get::<_, String>(1)?),
+                subject_norm: lauda_index::normalize(&row.get::<_, String>(2)?),
+                is_read: row.get::<_, i64>(3)? != 0,
+                is_flagged: row.get::<_, i64>(4)? != 0,
+                has_attachments: row.get::<_, i64>(5)? != 0,
+                recipients_to_norm: lauda_index::normalize(&row.get::<_, String>(6)?),
+                recipients_cc_norm: lauda_index::normalize(&row.get::<_, String>(7)?),
+                date: row.get(8)?,
+            })
         })?;
 
         let mut matched = HashSet::new();
         for r in rows {
-            let (uid, sender, subject, is_read, is_flagged, has_attachments) = r?;
-            let sender_norm = lauda_index::normalize(&sender);
-            let subject_norm = lauda_index::normalize(&subject);
-            let mut ok = true;
-            for clause in &parsed.clauses {
-                let clause_ok = match clause {
-                    QueryClause::From(author) => {
-                        sender_norm.contains(&lauda_index::normalize(author))
-                    }
-                    QueryClause::Subject(subj) => {
-                        subject_norm.contains(&lauda_index::normalize(subj))
-                    }
-                    QueryClause::HasAttachment => has_attachments,
-                    QueryClause::IsRead(read) => is_read == *read,
-                    QueryClause::IsFlagged(flagged) => is_flagged == *flagged,
-                    _ => true,
-                };
-                if !clause_ok {
-                    ok = false;
-                    break;
-                }
-            }
+            let meta = r?;
+            let ok = parsed
+                .clauses
+                .iter()
+                .all(|c| structural_clause_matches(c, &meta).unwrap_or(true));
             if ok {
-                matched.insert(uid);
+                matched.insert(meta.uid);
             }
         }
         Ok(Some(matched))
@@ -1134,7 +1239,7 @@ impl SqliteIndexStore {
 
         let sql_docs = format!(
             "SELECT uid, subject, sender, date, is_read, is_flagged, has_attachments,
-                    thread_id, message_id, in_reply_to
+                    thread_id, message_id, in_reply_to, recipients_to, recipients_cc
              FROM indexed_documents
              WHERE mailbox = ?1 AND uid IN ({})",
             uid_placeholders
@@ -1159,6 +1264,9 @@ impl SqliteIndexStore {
             let thread_id: Option<String> = row.get(7)?;
             let message_id: Option<String> = row.get(8)?;
             let in_reply_to: Option<String> = row.get(9)?;
+            let recipients_to: String = row.get(10)?;
+            let recipients_cc: String = row.get(11)?;
+            let some_if_nonempty = |s: String| if s.is_empty() { None } else { Some(s) };
             Ok((
                 uid,
                 MessageEnvelope {
@@ -1166,7 +1274,8 @@ impl SqliteIndexStore {
                     subject,
                     sender,
                     date,
-                    cc: None,
+                    to: some_if_nonempty(recipients_to),
+                    cc: some_if_nonempty(recipients_cc),
                     has_attachments,
                     is_read,
                     is_flagged,
@@ -1370,6 +1479,46 @@ impl SqliteIndexStore {
                                 break;
                             }
                         }
+                        lauda_index::QueryClause::To(recipient) => {
+                            let recipient_norm = lauda_index::normalize(recipient);
+                            let to_norm =
+                                lauda_index::normalize(env.to.as_deref().unwrap_or_default());
+                            if !to_norm.contains(&recipient_norm) {
+                                matches_filters = false;
+                                break;
+                            }
+                        }
+                        lauda_index::QueryClause::Cc(recipient) => {
+                            let recipient_norm = lauda_index::normalize(recipient);
+                            let cc_norm =
+                                lauda_index::normalize(env.cc.as_deref().unwrap_or_default());
+                            if !cc_norm.contains(&recipient_norm) {
+                                matches_filters = false;
+                                break;
+                            }
+                        }
+                        lauda_index::QueryClause::Since(date) => {
+                            let in_range = match (doc_date_ts(&env.date), filter_day_start_ts(date))
+                            {
+                                (Some(ts), Some(start)) => ts >= start,
+                                _ => false,
+                            };
+                            if !in_range {
+                                matches_filters = false;
+                                break;
+                            }
+                        }
+                        lauda_index::QueryClause::Before(date) => {
+                            let in_range = match (doc_date_ts(&env.date), filter_day_start_ts(date))
+                            {
+                                (Some(ts), Some(start)) => ts < start,
+                                _ => false,
+                            };
+                            if !in_range {
+                                matches_filters = false;
+                                break;
+                            }
+                        }
                         lauda_index::QueryClause::HasAttachment if !env.has_attachments => {
                             matches_filters = false;
                             break;
@@ -1430,7 +1579,7 @@ impl SqliteIndexStore {
         let conn = self.read_conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT uid, subject, sender, date, is_read, is_flagged, has_attachments,
-                    doc_len, terms_json
+                    doc_len, terms_json, recipients_to, recipients_cc
              FROM indexed_documents WHERE mailbox = ?1 ORDER BY uid DESC LIMIT ?2",
         )?;
 
@@ -1445,6 +1594,8 @@ impl SqliteIndexStore {
             let has_attachments: bool = row.get::<_, i64>(6)? != 0;
             let doc_len: usize = row.get::<_, i64>(7)? as usize;
             let terms_json: String = row.get(8)?;
+            let recipients_to: String = row.get(9)?;
+            let recipients_cc: String = row.get(10)?;
             Ok((
                 uid,
                 subject,
@@ -1455,6 +1606,8 @@ impl SqliteIndexStore {
                 has_attachments,
                 doc_len,
                 terms_json,
+                recipients_to,
+                recipients_cc,
             ))
         })?;
 
@@ -1469,6 +1622,8 @@ impl SqliteIndexStore {
                 has_attachments,
                 doc_len,
                 terms_json,
+                recipients_to,
+                recipients_cc,
             ) = r?;
 
             if let Ok(parsed_date) = DateTime::parse_from_rfc3339(&date)
@@ -1501,6 +1656,8 @@ impl SqliteIndexStore {
                 is_read,
                 is_flagged,
                 has_attachments,
+                recipients_to,
+                recipients_cc,
                 subject_terms,
                 sender_terms,
                 term_frequencies,
@@ -1849,6 +2006,8 @@ mod read_flag_tests {
             term_frequencies: Default::default(),
             subject_terms: Default::default(),
             sender_terms: Default::default(),
+            recipients_to: String::new(),
+            recipients_cc: String::new(),
             segment_embeddings: Default::default(),
         };
         store.save_document("INBOX", &doc, 1000).unwrap();

@@ -64,6 +64,8 @@ fn test_sqlite_preload_respects_vector_ram_cap() {
                 sender_terms: HashSet::new(),
                 term_frequencies: tf,
                 doc_len: 1,
+                recipients_to: String::new(),
+                recipients_cc: String::new(),
                 segment_embeddings: vec![(SegmentKind::Body, vec![1.0, 0.0, 0.0, 0.0])],
             };
             store.save_document("INBOX", &doc, 0).unwrap();
@@ -101,6 +103,8 @@ fn test_sqlite_default_zero_ram_vectors_and_disk_rerank() {
                 sender_terms: HashSet::new(),
                 term_frequencies: tf,
                 doc_len: 1,
+                recipients_to: String::new(),
+                recipients_cc: String::new(),
                 segment_embeddings: vec![(SegmentKind::Body, vec)],
             };
             store.save_document("INBOX", &doc, 0).unwrap();
@@ -156,6 +160,8 @@ fn test_backfill_threads_skips_full_scan_when_no_null_thread_id() {
         sender_terms: HashSet::new(),
         term_frequencies: HashMap::new(),
         doc_len: 0,
+        recipients_to: String::new(),
+        recipients_cc: String::new(),
         segment_embeddings: Vec::new(),
     };
     store.save_document("INBOX", &doc, 0).unwrap();
@@ -213,6 +219,8 @@ fn test_sqlite_list_threads_groups_and_paginates() {
             sender_terms: HashSet::new(),
             term_frequencies: HashMap::new(),
             doc_len: 0,
+            recipients_to: String::new(),
+            recipients_cc: String::new(),
             segment_embeddings: Vec::new(),
         };
         store.save_document("INBOX", &doc, 0).unwrap();
@@ -286,6 +294,8 @@ fn test_get_recent_slice_respects_limit() {
             sender_terms: HashSet::new(),
             term_frequencies: HashMap::new(),
             doc_len: 0,
+            recipients_to: String::new(),
+            recipients_cc: String::new(),
             segment_embeddings: Vec::new(),
         };
         store.save_document("INBOX", &doc, 0).unwrap();
