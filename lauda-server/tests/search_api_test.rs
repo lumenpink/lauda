@@ -14,7 +14,7 @@ const TEST_SECRET: &str = "segredo-super-secreto-de-teste-123456";
 
 fn setup_search_backend() -> Arc<InMemoryMailBackend> {
     let backend = Arc::new(InMemoryMailBackend::new());
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
     backend.add_mailbox(
         "lumen",
         MailboxInfo {
@@ -91,7 +91,7 @@ async fn test_server_search_endpoint() {
     // 1. Obter Token
     let login_body = serde_json::to_string(&LoginRequest {
         username: "lumen".to_string(),
-        password: "senha123".to_string(),
+        password: "senha-ficticia-de-teste".to_string(),
         client_type: None,
     })
     .unwrap();
@@ -159,7 +159,7 @@ async fn test_search_edge_cases_and_unauthorized() {
     // 2. Com token válido
     let login_body = serde_json::to_string(&LoginRequest {
         username: "lumen".to_string(),
-        password: "senha123".to_string(),
+        password: "senha-ficticia-de-teste".to_string(),
         client_type: None,
     })
     .unwrap();
@@ -213,7 +213,7 @@ async fn test_mailbox_index_slice_endpoint() {
     // Login
     let login_body = serde_json::to_string(&LoginRequest {
         username: "lumen".to_string(),
-        password: "senha123".to_string(),
+        password: "senha-ficticia-de-teste".to_string(),
         client_type: None,
     })
     .unwrap();

@@ -22,7 +22,7 @@ async fn test_maildir_cache_lookup_and_file_resolution() {
     std::fs::write(root.join("dovecot-uidlist"), uidlist).unwrap();
 
     let backend = MaildirBackend::new(root);
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
 
     // 1. Primeiro lookup: popula o cache
     let res100 = MaildirBackend::find_message_file_static(root, 100);
@@ -122,7 +122,7 @@ async fn test_maildir_cache_invalidation_on_backend_mutations() {
     std::fs::write(root.join("dovecot-uidlist"), uidlist).unwrap();
 
     let backend = MaildirBackend::new(root);
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
 
     // Verificar não lido inicialmente
     let (_, _, is_read_initial, is_flagged_initial) =

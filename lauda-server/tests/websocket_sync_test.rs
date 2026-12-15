@@ -16,7 +16,7 @@ const TEST_SECRET: &str = "segredo-super-secreto-websocket-test-123456";
 
 fn setup_test_backend() -> Arc<InMemoryMailBackend> {
     let backend = Arc::new(InMemoryMailBackend::new());
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
     backend.add_mailbox(
         "lumen",
         MailboxInfo {
@@ -57,7 +57,7 @@ async fn spawn_test_server() -> (SocketAddr, String) {
     // 1. Obtém token válido via login
     let login_body = serde_json::to_string(&LoginRequest {
         username: "lumen".to_string(),
-        password: "senha123".to_string(),
+        password: "senha-ficticia-de-teste".to_string(),
         client_type: None,
     })
     .unwrap();
@@ -210,7 +210,7 @@ async fn test_maildir_inotify_triggers_websocket_event() {
         lauda_server::adapters::MaildirBackend::new(&maildir_path)
             .with_embedding_provider(lauda_index::DynamicEmbeddingProvider::new_fallback()),
     );
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
 
     let (events_tx, _) = tokio::sync::broadcast::channel(128);
     let app =
@@ -225,7 +225,7 @@ async fn test_maildir_inotify_triggers_websocket_event() {
     // 2. Obtém token e sobe servidor local
     let login_body = serde_json::to_string(&LoginRequest {
         username: "lumen".to_string(),
-        password: "senha123".to_string(),
+        password: "senha-ficticia-de-teste".to_string(),
         client_type: None,
     })
     .unwrap();
@@ -304,7 +304,7 @@ async fn test_external_flag_rename_triggers_websocket_event() {
         lauda_server::adapters::MaildirBackend::new(&maildir_path)
             .with_embedding_provider(lauda_index::DynamicEmbeddingProvider::new_fallback()),
     );
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
     // Popula o SQLite previamente para que o UID 101 já esteja indexado
     backend
         .search_messages("lumen", "INBOX", "teste")
@@ -323,7 +323,7 @@ async fn test_external_flag_rename_triggers_websocket_event() {
     // Login e sobe servidor local
     let login_body = serde_json::to_string(&LoginRequest {
         username: "lumen".to_string(),
-        password: "senha123".to_string(),
+        password: "senha-ficticia-de-teste".to_string(),
         client_type: None,
     })
     .unwrap();

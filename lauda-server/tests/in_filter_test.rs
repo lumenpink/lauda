@@ -70,7 +70,7 @@ async fn setup_backend() -> (tempfile::TempDir, Arc<MaildirBackend>) {
         MaildirBackend::new(&root)
             .with_embedding_provider(lauda_index::DynamicEmbeddingProvider::new_fallback()),
     );
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
     backend.clone().start_continuous_indexer(1);
 
     let store = backend.sqlite_index().expect("sqlite_index deve existir");

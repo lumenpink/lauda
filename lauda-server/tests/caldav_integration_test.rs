@@ -18,13 +18,16 @@ async fn test_caldav_full_lifecycle_and_sync() {
     let calendar_store = SqliteCalendarStore::open(&calendar_db).expect("Abrir calendar sqlite");
 
     let backend = Arc::new(InMemoryMailBackend::new());
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
 
     let app = app_router_with_calendar(backend, "test-secret", contacts_store, calendar_store);
 
     let auth_header = format!(
         "Basic {}",
-        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "lumen:senha123")
+        base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            "lumen:senha-ficticia-de-teste"
+        )
     );
 
     // 0. Autenticação: 401 sem credenciais

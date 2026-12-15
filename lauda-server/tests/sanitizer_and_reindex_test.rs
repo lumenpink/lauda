@@ -34,7 +34,7 @@ async fn test_maildir_sanitizes_markdown_noise_and_underlines() {
     std::fs::write(root.join("dovecot-uidlist"), uidlist).unwrap();
 
     let backend = MaildirBackend::new(root);
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
 
     let msg = backend
         .get_message("lumen", "INBOX", 100)
@@ -151,7 +151,7 @@ async fn test_maildir_sanitizes_table_borders_and_hyphen_noise() {
     std::fs::write(root.join("dovecot-uidlist"), uidlist).unwrap();
 
     let backend = MaildirBackend::new(root);
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
 
     let msg = backend
         .get_message("lumen", "INBOX", 101)

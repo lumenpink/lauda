@@ -95,6 +95,45 @@ pub fn jwt_secret_from_env() -> Result<String, JwtSecretError> {
     resolve_jwt_secret(raw.as_deref(), allow_insecure_dev)
 }
 
+/// Variável de ambiente com os usuários de autenticação por senha (login
+/// HTTP e Basic do CardDAV/CalDAV), no formato
+/// `usuario:senha;usuario2:senha2`.
+///
+/// Não existe valor padrão nem literal no código: sem a variável, a lista é
+/// vazia e **nenhum** usuário por senha é aceito (falha fechada, ticket
+/// #213). Antes, o `main` populava esse mapa com uma credencial literal
+/// publicada no repositório, que autenticava em produção.
+pub const BASIC_USERS_ENV: &str = "LAUDA_BASIC_USERS";
+
+/// Analisa o valor bruto de [`BASIC_USERS_ENV`] em pares
+/// `(usuário, senha)`.
+///
+/// Entradas são separadas por `;` e cada uma é `usuario:senha` — a senha é
+/// tudo depois do primeiro `:`, então pode conter `:` (mas não `;`).
+/// Entradas vazias, sem `:` ou com usuário/senha vazios são ignoradas: uma
+/// entrada malformada nunca vira um usuário aceito.
+pub fn parse_basic_users(raw: Option<&str>) -> Vec<(String, String)> {
+    let Some(raw) = raw else {
+        return Vec::new();
+    };
+    raw.split(';')
+        .filter_map(|entry| {
+            let (user, password) = entry.trim().split_once(':')?;
+            let user = user.trim();
+            if user.is_empty() || password.is_empty() {
+                return None;
+            }
+            Some((user.to_string(), password.to_string()))
+        })
+        .collect()
+}
+
+/// Lê [`BASIC_USERS_ENV`] do ambiente e analisa os usuários de senha.
+/// Ausente ou vazia ⇒ lista vazia ⇒ autenticação por senha fechada.
+pub fn basic_users_from_env() -> Vec<(String, String)> {
+    parse_basic_users(std::env::var(BASIC_USERS_ENV).ok().as_deref())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,5 +193,45 @@ mod tests {
             .to_string();
         assert!(!err.contains("valor-marcado"));
         assert!(err.contains(JWT_SECRET_ENV));
+    }
+
+    #[test]
+    fn basic_users_ausente_ou_vazio_e_lista_vazia() {
+        // Falha fechada (ticket #213): sem LAUDA_BASIC_USERS, nenhum
+        // usuário por senha é aceito.
+        assert!(parse_basic_users(None).is_empty());
+        assert!(parse_basic_users(Some("")).is_empty());
+        assert!(parse_basic_users(Some("   ")).is_empty());
+    }
+
+    #[test]
+    fn basic_users_analisa_um_e_varios_pares() {
+        assert_eq!(
+            parse_basic_users(Some("lumen:segredo-ficticio")),
+            vec![("lumen".to_string(), "segredo-ficticio".to_string())]
+        );
+        assert_eq!(
+            parse_basic_users(Some("lumen:um; hi@lumen.pink:dois")),
+            vec![
+                ("lumen".to_string(), "um".to_string()),
+                ("hi@lumen.pink".to_string(), "dois".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn basic_users_senha_pode_conter_dois_pontos() {
+        assert_eq!(
+            parse_basic_users(Some("lumen:parte1:parte2")),
+            vec![("lumen".to_string(), "parte1:parte2".to_string())]
+        );
+    }
+
+    #[test]
+    fn basic_users_ignora_entradas_malformadas() {
+        assert_eq!(
+            parse_basic_users(Some("sem-dois-pontos;:sem-senha;lumen:valida;:")),
+            vec![("lumen".to_string(), "valida".to_string())]
+        );
     }
 }

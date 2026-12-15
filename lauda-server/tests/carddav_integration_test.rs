@@ -14,13 +14,16 @@ async fn test_carddav_full_lifecycle_and_sync() {
     let contacts_store = SqliteContactsStore::open(&db_path).expect("Abrir sqlite");
 
     let backend = Arc::new(InMemoryMailBackend::new());
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
 
     let app = app_router_with_contacts(backend, "test-secret", contacts_store);
 
     let auth_header = format!(
         "Basic {}",
-        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "lumen:senha123")
+        base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            "lumen:senha-ficticia-de-teste"
+        )
     );
 
     // 0. Autenticação: Requisição não autorizada deve retornar 401

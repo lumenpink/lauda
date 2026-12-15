@@ -16,7 +16,7 @@ const TEST_SECRET: &str = "segredo-super-secreto-de-teste-123456";
 
 fn setup_backend() -> Arc<InMemoryMailBackend> {
     let backend = Arc::new(InMemoryMailBackend::new());
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
     backend.add_mailbox(
         "lumen",
         MailboxInfo {
@@ -64,7 +64,7 @@ async fn login_user(app: &axum::Router) -> String {
         .uri("/auth/login")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
-            serde_json::to_string(&LoginRequest::new("lumen", "senha123")).unwrap(),
+            serde_json::to_string(&LoginRequest::new("lumen", "senha-ficticia-de-teste")).unwrap(),
         ))
         .unwrap();
 

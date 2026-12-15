@@ -122,12 +122,12 @@ echo "-> Verificando conectividade com lauda-server..."
 SERVER_PID=""
 if ! curl -s http://127.0.0.1:8432/mailboxes >/dev/null 2>&1; then
     echo "Iniciando lauda-server em background na porta 8432..."
-    LAUDA_LISTEN_ADDR="0.0.0.0:8432" cargo run -p lauda-server >/dev/null 2>&1 &
+    LAUDA_LISTEN_ADDR="0.0.0.0:8432" LAUDA_BASIC_USERS="lumen:senha-ficticia-de-teste" cargo run -p lauda-server >/dev/null 2>&1 &
     SERVER_PID=$!
     sleep 3
 fi
 
-LOGIN_RESP=$(curl -s -X POST http://127.0.0.1:8432/auth/login -H "Content-Type: application/json" -d '{"username":"lumen","password":"senha123"}')
+LOGIN_RESP=$(curl -s -X POST http://127.0.0.1:8432/auth/login -H "Content-Type: application/json" -d '{"username":"lumen","password":"senha-ficticia-de-teste"}')
 TOKEN=$(echo "$LOGIN_RESP" | grep -o '"token":"[^"]*' | cut -d'"' -f4)
 
 if [ -n "$TOKEN" ]; then

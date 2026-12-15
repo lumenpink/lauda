@@ -216,7 +216,7 @@ fn test_sqlite_index_store_direct_bm25_search() {
 #[tokio::test]
 async fn test_search_api_returns_sync_status_headers_and_payload() {
     let backend = Arc::new(InMemoryMailBackend::new());
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
     backend.add_mailbox(
         "lumen",
         MailboxInfo {
@@ -255,7 +255,7 @@ async fn test_search_api_returns_sync_status_headers_and_payload() {
     // Login
     let login_body = serde_json::to_string(&LoginRequest {
         username: "lumen".to_string(),
-        password: "senha123".to_string(),
+        password: "senha-ficticia-de-teste".to_string(),
         client_type: None,
     })
     .unwrap();

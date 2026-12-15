@@ -20,10 +20,15 @@ async fn test_maildir_backend_read_mailboxes_and_messages() {
     std::fs::write(root.join("dovecot-uidlist"), uidlist).unwrap();
 
     let backend = MaildirBackend::new(root);
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
 
     // Autenticação
-    assert!(backend.authenticate("lumen", "senha123").await.is_ok());
+    assert!(
+        backend
+            .authenticate("lumen", "senha-ficticia-de-teste")
+            .await
+            .is_ok()
+    );
     assert!(backend.authenticate("lumen", "errada").await.is_err());
 
     // Caixas postais
@@ -140,7 +145,7 @@ async fn test_hermetic_maildir_lifecycle() {
     std::fs::write(root.join("dovecot-uidlist"), uidlist_content).unwrap();
 
     let backend = MaildirBackend::with_smtp_endpoint(root, "127.0.0.1", smtp_port);
-    backend.add_user("testuser", "senha123");
+    backend.add_user("testuser", "senha-ficticia-de-teste");
 
     // 1. Listar caixas
     let boxes = backend.list_mailboxes("testuser").await.unwrap();
@@ -272,7 +277,7 @@ SGVsbG8gTGF1ZGEh\n\
         MaildirBackend::with_smtp_endpoint(root, "127.0.0.1", smtp_port)
             .with_embedding_provider(lauda_index::DynamicEmbeddingProvider::new_fallback()),
     );
-    backend.add_user("testuser", "senha123");
+    backend.add_user("testuser", "senha-ficticia-de-teste");
 
     // 1. Obter detalhes e verificar anexo e CC
     let full = backend.get_message("testuser", "INBOX", 200).await.unwrap();
@@ -395,7 +400,7 @@ async fn test_dovecot_maildir_flag_parsing_with_size_metadata() {
     std::fs::write(root.join("dovecot-uidlist"), uidlist).unwrap();
 
     let backend = MaildirBackend::new(root);
-    backend.add_user("testuser", "senha123");
+    backend.add_user("testuser", "senha-ficticia-de-teste");
 
     // Verificar contagem de mailboxes
     let boxes = backend.list_mailboxes("testuser").await.unwrap();
@@ -476,7 +481,7 @@ async fn test_maildir_txt_auto_prioritizes_html_over_plain() {
     std::fs::write(root.join("dovecot-uidlist"), uidlist).unwrap();
 
     let backend = MaildirBackend::new(root);
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
 
     let full_msg = backend
         .get_message("lumen", "INBOX", 200)
@@ -517,7 +522,7 @@ async fn test_maildir_txt_auto_falls_back_to_plain_when_no_html() {
     std::fs::write(root.join("dovecot-uidlist"), uidlist).unwrap();
 
     let backend = MaildirBackend::new(root);
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
 
     let full_msg = backend
         .get_message("lumen", "INBOX", 201)
@@ -538,7 +543,7 @@ async fn test_maildir_pagination_and_mtime_sorting() {
     std::fs::create_dir_all(root.join("new")).unwrap();
 
     let backend = MaildirBackend::new(root);
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
 
     // Criar 4 mensagens com mtimes distintos
     let base_time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1700000000);
@@ -593,7 +598,7 @@ async fn test_maildir_dovecot_uidlist_with_size_suffixes_and_perf() {
     std::fs::write(root.join("dovecot-uidlist"), uidlist).unwrap();
 
     let backend = MaildirBackend::new(root);
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
 
     let messages = backend
         .list_messages("lumen", "INBOX", None, None)
@@ -660,7 +665,7 @@ async fn test_maildir_large_volume_perf() {
     std::fs::write(root.join("dovecot-uidlist"), uidlist_builder).unwrap();
 
     let backend = MaildirBackend::new(root);
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
 
     let start = std::time::Instant::now();
     let messages = backend
@@ -700,7 +705,7 @@ async fn test_maildir_search_does_not_perform_blocking_reconcile() {
     // de tempo sondando um serviço externo.
     let backend = MaildirBackend::new(root)
         .with_embedding_provider(lauda_index::DynamicEmbeddingProvider::new_fallback());
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
 
     // A busca NÃO deve depender de reconciliação síncrona nem travar quando não indexada
     let start = std::time::Instant::now();
