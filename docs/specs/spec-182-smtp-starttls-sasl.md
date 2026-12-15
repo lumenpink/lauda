@@ -40,4 +40,62 @@ Mock SMTP em `tests/smtp_dispatch_test.rs`:
 - AUTH PLAIN aceito (235) antes do MAIL FROM, com a credencial correta.
 - AUTH recusado (535) aborta sem MAIL FROM.
 - STARTTLS exigido mas não anunciado aborta sem enviar AUTH.
+- STARTTLS real contra mock com TLS local: handshake completo e AUTH
+  PLAIN já criptografado (#211; ver a seção de decisão abaixo).
 - Suíte existente verde.
+
+## Decisão #211 — CryptoProvider do rustls fixado em ring (2026-12-15)
+
+**Problema.** Em produção, todo despacho autenticado derrubava o
+processo com panic em `rustls::ClientConfig::builder()`:
+"Could not automatically determine the process-level CryptoProvider"
+(`rustls-0.23.45/src/crypto/mod.rs:249`). A conexão morria no meio do
+STARTTLS e nenhum e-mail externo saía.
+
+**Causa raiz (árvore de decisão).**
+
+1. `smtp_starttls` usava `ClientConfig::builder()`, que exige provider
+   único detectável pelas features compiladas do rustls.
+2. O grafo tinha **dois** providers ativos: ring (declarado pelo
+   próprio lauda-server) e aws-lc-rs. Mapeando com
+   `cargo tree -e features -i rustls`, o aws-lc-rs vinha de **um único
+   caminho**: a feature `default` do `tokio-rustls` (que liga
+   `aws_lc_rs`), ativada pela declaração `tokio-rustls = "0.26"` do
+   lauda-server. Os demais consumidores já eram ring-only: o reqwest
+   0.12.28 usa `__rustls-ring` +
+   `rustls-tls-webpki-roots-no-provider` (escolhe o provider
+   explicitamente) e o hyper-rustls pede `ring`.
+3. Responder à pergunta "não é exagero ter dois providers?" — era, e
+   dava pra resolver na raiz: a unificação em provider único era
+   alcançável sem quebrar nenhum consumidor, porque nenhum outro
+   crate do workspace forçava aws-lc-rs.
+
+**Correção em duas camadas (defesa em profundidade).**
+
+- **Dependências:** `tokio-rustls` passou a
+  `default-features = false, features = ["ring", "tls12", "logging"]`
+  no `lauda-server/Cargo.toml`. Resultado conferido no `Cargo.lock`:
+  `aws-lc-rs`, `aws-lc-sys` (e o `cmake` da build dele) **saíram do
+  grafo**; o rustls do lauda-server compila só com ring.
+- **Código:** `smtp_starttls` monta o `ClientConfig` com
+  `builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))`,
+  a forma recomendada pelo próprio rustls. Mesmo que uma dependência
+  futura volte a ligar outro provider por unificação de features, o
+  despacho não depende mais dessa detecção implícita.
+- **`install_default()` no boot: não aplicado.** Com as duas camadas
+  acima, nenhum caminho do binário chama o builder implícito: o
+  `smtp_starttls` fixa o provider e o reqwest já fixa ring por conta
+  própria (feature `no-provider`). Estado global protegeria um caminho
+  que a evidência mostra inexistente.
+- **Seam de teste:** `SmtpConfig.tls_extra_roots` soma raízes DER às
+  webpki na verificação. `from_env`/`plain` nunca preenchem (vazio em
+  produção); serve para o teste de STARTTLS validar contra a CA local
+  do mock sem enfraquecer a verificação — cadeia e nome seguem
+  exigidos.
+
+**Regressão.** O teste novo reproduziu o panic de produção antes da
+correção (mesma mensagem e mesmo ponto do rustls) e, depois dela,
+completa STARTTLS + AUTH PLAIN contra o mock TLS local gerado com
+`rcgen` (dev-dependency). Se um dia o aws-lc-rs voltar ao lock, o
+provider explícito mantém o despacho de pé — e este teste é quem
+prova.

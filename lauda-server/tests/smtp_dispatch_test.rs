@@ -284,6 +284,7 @@ fn auth_config(port: u16, starttls: bool) -> SmtpConfig {
         password: Some("segredo-de-teste".to_string()),
         starttls,
         tls_server_name: None,
+        tls_extra_roots: Vec::new(),
     }
 }
 
@@ -382,4 +383,189 @@ async fn test_smtp_dispatch_starttls_required_but_not_advertised_aborts() {
         "Credencial nunca pode sair sem o TLS exigido: {:?}",
         cmds
     );
+}
+
+// --- #211: regressão do panic do rustls em smtp_starttls ---
+
+/// Mock SMTP com STARTTLS de verdade: anuncia a extensão em texto puro,
+/// sobe um TLS local (certificado self-signed gerado no teste) e segue o
+/// diálogo (EHLO, AUTH PLAIN, MAIL FROM...) já criptografado. Registra
+/// os comandos das duas fases na ordem recebida.
+async fn run_mock_smtp_starttls_server(
+    listener: TcpListener,
+    acceptor: tokio_rustls::TlsAcceptor,
+    commands: Arc<Mutex<Vec<String>>>,
+) {
+    if let Ok((socket, _)) = listener.accept().await {
+        tokio::spawn(async move {
+            // Fase em texto puro: banner, EHLO e STARTTLS.
+            let (reader, mut writer) = tokio::io::split(socket);
+            let mut reader = BufReader::new(reader);
+            writer
+                .write_all(b"220 mock.smtp.local ESMTP Mock\r\n")
+                .await
+                .unwrap();
+            let mut line = String::new();
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
+                    return;
+                }
+                let trimmed = line.trim().to_string();
+                commands.lock().unwrap().push(trimmed.clone());
+                if trimmed.starts_with("EHLO") || trimmed.starts_with("HELO") {
+                    writer
+                        .write_all(b"250-mock.smtp.local\r\n250 STARTTLS\r\n")
+                        .await
+                        .unwrap();
+                } else if trimmed == "STARTTLS" {
+                    writer
+                        .write_all(b"220 2.0.0 Ready to start TLS\r\n")
+                        .await
+                        .unwrap();
+                    break;
+                } else {
+                    writer
+                        .write_all(b"500 5.5.1 Unrecognized command\r\n")
+                        .await
+                        .unwrap();
+                }
+            }
+
+            // Handshake TLS sobre a mesma conexão.
+            let socket = reader.into_inner().unsplit(writer);
+            let Ok(tls_stream) = acceptor.accept(socket).await else {
+                return;
+            };
+
+            // Fase criptografada: o diálogo autenticado inteiro.
+            let (reader, mut writer) = tokio::io::split(tls_stream);
+            let mut reader = BufReader::new(reader);
+            let mut line = String::new();
+            while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+                let trimmed = line.trim().to_string();
+                commands.lock().unwrap().push(trimmed.clone());
+                if trimmed.starts_with("EHLO") || trimmed.starts_with("HELO") {
+                    writer
+                        .write_all(b"250-mock.smtp.local\r\n250 AUTH PLAIN LOGIN\r\n")
+                        .await
+                        .unwrap();
+                } else if trimmed.starts_with("AUTH PLAIN") {
+                    writer
+                        .write_all(b"235 2.7.0 Authentication successful\r\n")
+                        .await
+                        .unwrap();
+                } else if trimmed.starts_with("MAIL FROM:") {
+                    writer.write_all(b"250 2.1.0 Sender OK\r\n").await.unwrap();
+                } else if trimmed.starts_with("RCPT TO:") {
+                    writer
+                        .write_all(b"250 2.1.5 Recipient OK\r\n")
+                        .await
+                        .unwrap();
+                } else if trimmed == "DATA" {
+                    writer
+                        .write_all(b"354 Start mail input; end with <CRLF>.<CRLF>\r\n")
+                        .await
+                        .unwrap();
+                    let mut data_line = String::new();
+                    while reader.read_line(&mut data_line).await.unwrap_or(0) > 0 {
+                        if data_line.trim() == "." {
+                            break;
+                        }
+                        data_line.clear();
+                    }
+                    writer
+                        .write_all(b"250 2.0.0 OK: message queued\r\n")
+                        .await
+                        .unwrap();
+                } else if trimmed == "QUIT" {
+                    writer.write_all(b"221 2.0.0 Bye\r\n").await.unwrap();
+                    break;
+                } else {
+                    writer
+                        .write_all(b"500 5.5.1 Unrecognized command\r\n")
+                        .await
+                        .unwrap();
+                }
+                line.clear();
+            }
+        });
+    }
+}
+
+/// #211: `dispatch_smtp` com `starttls: true` precisa completar STARTTLS +
+/// AUTH PLAIN sem panic. Antes da correção, `smtp_starttls` chamava
+/// `ClientConfig::builder()` e o processo morria com "Could not
+/// automatically determine the process-level CryptoProvider" sempre que
+/// a unificação de features deixava ring + aws-lc-rs ativos no rustls.
+#[tokio::test]
+async fn test_smtp_dispatch_starttls_auth_plain_success() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+
+    // Certificado self-signed para "localhost", gerado no próprio teste.
+    // Ele entra como raiz extra de confiança do cliente (tls_extra_roots)
+    // e como identidade do servidor mock: a verificação de cadeia e de
+    // nome continua integral, só a âncora é a CA local do teste.
+    let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    let cert_der: CertificateDer<'static> = certified.cert.der().clone();
+    let key_der = PrivateKeyDer::Pkcs8(certified.signing_key.serialize_der().into());
+
+    // O servidor de teste também fixa o provider ring explicitamente:
+    // o ambiente de teste não pode depender da unificação de features.
+    let server_config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(vec![cert_der.clone()], key_der)
+    .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_config));
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    tokio::spawn(run_mock_smtp_starttls_server(
+        listener,
+        acceptor,
+        commands.clone(),
+    ));
+
+    let mut config = auth_config(port, true);
+    config.tls_server_name = Some("localhost".to_string());
+    config.tls_extra_roots = vec![cert_der];
+
+    let recipients = vec!["dest@example.test".to_string()];
+    let raw = "From: hi@lumen.pink\r\nTo: dest@example.test\r\nSubject: Test\r\n\r\nCorpo";
+    let res = dispatch_smtp(&config, "hi@lumen.pink", &recipients, raw).await;
+    assert!(
+        res.is_ok(),
+        "Despacho com STARTTLS deve completar sem panic: {:?}",
+        res
+    );
+
+    let cmds = commands.lock().unwrap().clone();
+    let starttls_idx = cmds
+        .iter()
+        .position(|c| c == "STARTTLS")
+        .expect("STARTTLS deve ser negociado");
+    let auth_idx = cmds
+        .iter()
+        .position(|c| c.starts_with("AUTH PLAIN"))
+        .expect("AUTH PLAIN deve ser enviado após o TLS");
+    let mail_idx = cmds
+        .iter()
+        .position(|c| c.starts_with("MAIL FROM:"))
+        .expect("MAIL FROM deve ser enviado");
+    assert!(
+        starttls_idx < auth_idx && auth_idx < mail_idx,
+        "Ordem obrigatória: STARTTLS -> AUTH -> MAIL FROM: {:?}",
+        cmds
+    );
+    let encoded = cmds[auth_idx]
+        .strip_prefix("AUTH PLAIN ")
+        .expect("AUTH PLAIN deve levar a credencial inline");
+    let decoded = STANDARD.decode(encoded).unwrap();
+    assert_eq!(decoded, b"\0hi@lumen.pink\0segredo-de-teste");
 }
