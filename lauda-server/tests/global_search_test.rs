@@ -59,7 +59,7 @@ async fn setup_indexed_backend() -> (tempfile::TempDir, Arc<MaildirBackend>) {
         MaildirBackend::new(&root)
             .with_embedding_provider(lauda_index::DynamicEmbeddingProvider::new_fallback()),
     );
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
     backend.clone().start_continuous_indexer(1);
 
     let store = backend.sqlite_index().expect("sqlite_index deve existir");
@@ -133,7 +133,7 @@ async fn search_endpoint_without_box_uses_global_search() {
                 .body(Body::from(
                     serde_json::to_vec(&LoginRequest {
                         username: "lumen".to_string(),
-                        password: "senha123".to_string(),
+                        password: "senha-ficticia-de-teste".to_string(),
                         client_type: None,
                     })
                     .unwrap(),

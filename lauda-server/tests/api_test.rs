@@ -16,7 +16,7 @@ fn setup_test_backend() -> Arc<InMemoryMailBackend> {
     let backend = Arc::new(InMemoryMailBackend::new());
 
     // Popula dados para teste
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
     backend.add_mailbox(
         "lumen",
         MailboxInfo {
@@ -59,7 +59,7 @@ async fn test_login_success_and_protected_flow() {
     // 1. Login com sucesso (padrão app -> longa duração ~1 ano / 8760h)
     let login_body = serde_json::to_string(&LoginRequest {
         username: "lumen".to_string(),
-        password: "senha123".to_string(),
+        password: "senha-ficticia-de-teste".to_string(),
         client_type: None,
     })
     .unwrap();
@@ -91,7 +91,7 @@ async fn test_login_success_and_protected_flow() {
     // 1.1. Login com client_type: "web" deve expirar em 12 horas
     let web_login_body = serde_json::to_string(&LoginRequest {
         username: "lumen".to_string(),
-        password: "senha123".to_string(),
+        password: "senha-ficticia-de-teste".to_string(),
         client_type: Some("web".to_string()),
     })
     .unwrap();
@@ -274,7 +274,7 @@ async fn test_unauthorized_access() {
 #[tokio::test]
 async fn test_mua_flag_move_and_attachment_endpoints() {
     let backend = Arc::new(InMemoryMailBackend::new());
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
     backend.add_mailbox(
         "lumen",
         MailboxInfo {
@@ -324,7 +324,7 @@ async fn test_mua_flag_move_and_attachment_endpoints() {
     // Login
     let login_body = serde_json::to_string(&LoginRequest {
         username: "lumen".to_string(),
-        password: "senha123".to_string(),
+        password: "senha-ficticia-de-teste".to_string(),
         client_type: None,
     })
     .unwrap();
@@ -554,7 +554,7 @@ async fn test_sieve_rules_endpoints() {
     // 1. Obter token
     let login_body = serde_json::to_string(&LoginRequest {
         username: "lumen".to_string(),
-        password: "senha123".to_string(),
+        password: "senha-ficticia-de-teste".to_string(),
         client_type: None,
     })
     .unwrap();

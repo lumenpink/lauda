@@ -41,7 +41,7 @@ fn setup_collision() -> (tempfile::TempDir, MaildirBackend) {
     );
 
     let backend = MaildirBackend::new(&root);
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
     (tmp, backend)
 }
 

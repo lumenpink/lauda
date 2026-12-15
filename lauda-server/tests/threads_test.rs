@@ -67,7 +67,7 @@ async fn login(app: &axum::Router) -> String {
         .uri("/auth/login")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
-            serde_json::to_string(&LoginRequest::new("lumen", "senha123")).unwrap(),
+            serde_json::to_string(&LoginRequest::new("lumen", "senha-ficticia-de-teste")).unwrap(),
         ))
         .unwrap();
     let resp = app.clone().oneshot(req).await.unwrap();
@@ -102,7 +102,7 @@ async fn test_threads_grouping_backfill_move_and_chained_reply() {
         "127.0.0.1",
         smtp_port,
     ));
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
     // Forca indexacao inicial + backfill
     backend.sync_all_mailboxes_once().await;
 
@@ -261,7 +261,7 @@ async fn test_get_thread_finds_sent_only_thread_when_inbox_indexed() {
     .unwrap();
 
     let backend = Arc::new(MaildirBackend::new(base));
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
     // Indexa a INBOX (indice nao vazio, como em producao)
     backend.sync_all_mailboxes_once().await;
 

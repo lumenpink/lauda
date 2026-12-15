@@ -42,7 +42,7 @@ fn backend_two_boxes() -> (tempfile::TempDir, MaildirBackend) {
     uidlist(&sent, &[(200, "1728000009.M9.test")]);
 
     let backend = MaildirBackend::new(&root);
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
     (tmp, backend)
 }
 

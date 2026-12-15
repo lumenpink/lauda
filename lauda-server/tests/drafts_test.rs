@@ -68,7 +68,7 @@ async fn login(app: &axum::Router) -> String {
         .uri("/auth/login")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
-            serde_json::to_string(&LoginRequest::new("lumen", "senha123")).unwrap(),
+            serde_json::to_string(&LoginRequest::new("lumen", "senha-ficticia-de-teste")).unwrap(),
         ))
         .unwrap();
     let resp = app.clone().oneshot(req).await.unwrap();
@@ -92,7 +92,7 @@ async fn test_drafts_crud_atomic_edit_send_conflict_and_validation() {
         "127.0.0.1",
         smtp_port,
     ));
-    backend.add_user("lumen", "senha123");
+    backend.add_user("lumen", "senha-ficticia-de-teste");
     let token_store = SqliteServiceTokenStore::in_memory().unwrap();
     let svc_org = token_store
         .create_token("lumen", "blau-org", ServiceTokenScope::Organize, Some(30))

@@ -194,6 +194,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let tokens_store = resolve_tokens_store(maildir_path.as_ref());
     log_tokens_store_status(&tokens_store, maildir_path.as_ref());
+
+    // Usuários de autenticação por senha (login HTTP e Basic do CardDAV/
+    // CalDAV) vêm de LAUDA_BASIC_USERS, nunca de literal no código (ticket
+    // #213): sem a variável, a lista é vazia e nenhum usuário por senha é
+    // aceito — falha fechada; JWT e tokens de serviço não mudam. O log
+    // registra só a contagem, nunca usuários ou senhas.
+    let basic_users = lauda_server::config::basic_users_from_env();
+    if basic_users.is_empty() {
+        tracing::warn!(
+            "lauda-server: LAUDA_BASIC_USERS não definida: nenhum usuário de senha \
+             aceito (login e Basic do DAV fechados — falha fechada)"
+        );
+    } else {
+        tracing::info!(
+            "lauda-server: {} usuário(s) de senha configurado(s) via LAUDA_BASIC_USERS",
+            basic_users.len()
+        );
+    }
+
     let (events_tx, _) = tokio::sync::broadcast::channel(128);
 
     let backend: Arc<dyn lauda_server::domain::ports::MailBackend> = if let Some(path) =
@@ -201,8 +220,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         tracing::info!("lauda-server: inicializando MaildirBackend em {:?}", path);
         let m = Arc::new(lauda_server::adapters::MaildirBackend::new(path));
-        m.add_user("lumen", "senha123");
-        m.add_user("hi@lumen.pink", "senha123");
+        for (user, password) in &basic_users {
+            m.add_user(user.clone(), password.clone());
+        }
         let index_interval: u64 = std::env::var("LAUDA_INDEX_INTERVAL_SECS")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -217,7 +237,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         tracing::info!("lauda-server: inicializando InMemoryMailBackend de demonstração");
         let m = Arc::new(InMemoryMailBackend::new());
-        m.add_user("lumen", "senha123");
+        for (user, password) in &basic_users {
+            m.add_user(user.clone(), password.clone());
+        }
         m.add_mailbox(
             "lumen",
             lauda_types::MailboxInfo {
