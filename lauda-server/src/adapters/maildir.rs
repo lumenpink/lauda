@@ -150,6 +150,12 @@ pub struct SmtpConfig {
     /// Nome esperado no certificado TLS quando difere do host TCP
     /// (ex.: conectar em `mailserver` validando `mail.lohn.in`).
     pub tls_server_name: Option<String>,
+    /// Raízes de confiança adicionais (DER) somadas às raízes webpki na
+    /// verificação do certificado do servidor SMTP. Vazio em produção
+    /// (`plain`/`from_env` nunca preenchem); existe para testes com CA
+    /// local exercitarem o STARTTLS de verdade, sem enfraquecer a
+    /// verificação — cadeia e nome continuam exigidos (#211).
+    pub tls_extra_roots: Vec<rustls::pki_types::CertificateDer<'static>>,
 }
 
 impl SmtpConfig {
@@ -162,6 +168,7 @@ impl SmtpConfig {
             password: None,
             starttls: false,
             tls_server_name: None,
+            tls_extra_roots: Vec::new(),
         }
     }
 
@@ -197,6 +204,7 @@ impl SmtpConfig {
             password,
             starttls,
             tls_server_name,
+            tls_extra_roots: Vec::new(),
         }
     }
 }
@@ -304,16 +312,27 @@ pub async fn dispatch_smtp(
 }
 
 /// Sobe o TLS sobre a conexão já negociada, verificando o certificado
-/// contra as raízes webpki e o nome esperado.
+/// contra as raízes webpki (mais as raízes extras da configuração,
+/// usadas só em testes) e o nome esperado. O CryptoProvider é fixado
+/// em ring explicitamente (#211).
 async fn smtp_starttls(
     config: &SmtpConfig,
     stream: tokio::net::TcpStream,
 ) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>, String> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let tls_config = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    roots.add_parsable_certificates(config.tls_extra_roots.iter().cloned());
+    // Provider ring explícito (#211): `ClientConfig::builder()` entra em
+    // panic quando a unificação de features do workspace deixa ring +
+    // aws-lc-rs ativos no rustls. Fixar o provider aqui torna o despacho
+    // imune ao grafo de dependências, sem depender de estado global.
+    let tls_config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|e| format!("Falha ao montar a configuração TLS do SMTP: {}", e))?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
     let connector = tokio_rustls::TlsConnector::from(Arc::new(tls_config));
     let server_name_str = config
         .tls_server_name
