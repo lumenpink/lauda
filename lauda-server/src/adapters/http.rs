@@ -893,6 +893,32 @@ pub fn app_router_with_events_and_tokens(
     build_router(state)
 }
 
+/// Builder completo do caminho de produção (ticket #215): combina backend,
+/// JWT, `events_tx`, o **store persistente** de tokens de serviço e as stores
+/// de CardDAV/CalDAV abertas — sem trocar o token store pelo de memória,
+/// que é a armadilha do `app_router_with_calendar`.
+pub fn app_router_with_events_tokens_and_stores(
+    backend: Arc<dyn MailBackend>,
+    jwt_secret: impl Into<String>,
+    events_tx: tokio::sync::broadcast::Sender<String>,
+    service_token_store: Arc<SqliteServiceTokenStore>,
+    contacts_store: Arc<crate::adapters::sqlite_contacts::SqliteContactsStore>,
+    calendar_store: Arc<crate::adapters::sqlite_calendar::SqliteCalendarStore>,
+) -> Router {
+    let push_registry = Arc::new(tokio::sync::RwLock::new(std::collections::HashSet::new()));
+    let state = AppState {
+        backend,
+        jwt_secret: jwt_secret.into(),
+        events_tx,
+        contacts_store: Some(contacts_store),
+        calendar_store: Some(calendar_store),
+        service_token_store,
+        push_registry,
+    };
+
+    build_router(state)
+}
+
 pub fn app_router_with_contacts(
     backend: Arc<dyn MailBackend>,
     jwt_secret: impl Into<String>,
