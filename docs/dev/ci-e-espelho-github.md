@@ -88,6 +88,15 @@ O Actions do espelho precisa estar habilitado no GitHub (repo criado
 por push mirror nasce com Actions desabilitado; habilitado via API em
 2026-12-16, no ticket #217).
 
+## Validação da troca (ticket #217)
+
+Provada sobre o conteúdo da main com `CARGO_HOME` limpo, do zero:
+`cargo fetch --locked` verde com o `Cargo.lock` inalterado,
+`cargo fmt --check` verde e `cargo test --workspace` com 108 suítes,
+436 testes passados e 0 falhas (após o passo de sync de versões que a
+própria CI executa antes dos testes). Nenhuma dependência exclusiva do
+registro soberano foi encontrada.
+
 ## Contrato travado em teste
 
 `lauda-types/tests/github_workflow_test.rs` trava a equivalência entre
