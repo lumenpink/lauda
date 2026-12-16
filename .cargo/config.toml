@@ -1,9 +1,3 @@
-[source.crates-io]
-replace-with = "sovereign-crates"
-
-[registries.sovereign-crates]
-index = "sparse+https://crates.2lp.in/index/"
-
 [registries.gambi]
 index = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"
 

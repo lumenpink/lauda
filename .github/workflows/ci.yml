@@ -1,0 +1,78 @@
+# Espelho de checks pro GitHub Actions.
+# Contrato: docs/dev/ci-e-espelho-github.md
+# Canonico (Gambi): .forgejo/workflows/ci.yml — este arquivo espelha
+# SOMENTE os passos de verificacao do job `test` de la, na mesma imagem
+# hermetica publicada no GHCR. Os jobs de publicacao e CD do canonico
+# (com credenciais internas da fabrica) nao rodam aqui: publicacao e CD
+# continuam exclusivos de casa.
+name: CI (checks)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # So o no_proxy minusculo: o GitHub rejeita o workflow inteiro quando
+  # no_proxy e NO_PROXY aparecem juntos no mesmo mapa env.
+  no_proxy: "localhost,127.0.0.1,gambi.2lp.in"
+
+jobs:
+  test:
+    name: "Rust Test, Lint & E2E (GOST-CI)"
+    # Guarda: se a Forgejo ler este arquivo pelo fallback, o job e pulado.
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/lumenpink/gost-ci-wasm:latest
+    steps:
+      - name: "Checkout repository"
+        uses: actions/checkout@v4
+
+      # Passo so do espelho (contrato, ticket #217): em job de conteiner
+      # o safe.directory que o checkout registra vale so pra HOME
+      # temporaria dele; sem registrar de novo, o git do conteiner
+      # recusa o workspace por dubious ownership.
+      - name: "Registrar workspace como safe.directory"
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # Registro gambi sem token (leitura anonima), gravado nos dois
+      # lugares: em job de conteiner o cargo le o $CARGO_HOME da imagem,
+      # nao o $HOME temporario do checkout (armadilha do quati#26).
+      - name: "Registrar registro gambi (sem token)"
+        run: |
+          mkdir -p "$HOME/.cargo"
+          printf '[registries.gambi]\nindex = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"\n' > "$HOME/.cargo/config.toml"
+          if [ -n "${CARGO_HOME:-}" ]; then
+            mkdir -p "$CARGO_HOME"
+            printf '[registries.gambi]\nindex = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"\n' > "$CARGO_HOME/config.toml"
+          fi
+
+      - name: "Sync Version Manifests"
+        run: ./scripts/sync-version-manifests.sh
+
+      - name: "Format Check"
+        run: cargo fmt --check
+
+      - name: "Clippy (Zero Warnings)"
+        run: cargo clippy --workspace -- -D warnings
+
+      - name: "Run All Tests & E2E Suites"
+        run: cargo test --workspace
+
+      - name: "Audit Autonomous CD Workflow"
+        run: bash tests/audit_cd_workflow.sh
+
+      - name: "Test APK Metadata"
+        run: |
+          if [ -f site/lauda.apk ]; then
+            bash tests/test-apk-metadata.sh
+          else
+            echo "Aviso: site/lauda.apk não presente no checkout inicial (verificação postergada)"
+          fi
