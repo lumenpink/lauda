@@ -1,6 +1,7 @@
 pub mod adapters;
 pub mod auth;
 pub mod config;
+pub mod dav_stores;
 pub mod domain;
 
 pub use adapters::{

@@ -21,6 +21,13 @@ impl SqliteContactsStore {
         Ok(store)
     }
 
+    /// Conta os contatos persistidos (log de subida do ticket #215, no
+    /// padrão da contagem de tokens do #190: só o número, nunca valores).
+    pub fn count_contacts(&self) -> Result<i64, rusqlite::Error> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row("SELECT COUNT(*) FROM contacts", [], |row| row.get(0))
+    }
+
     /// Inicializa as tabelas e índices necessários no SQLite.
     fn init_schema(&self) -> Result<(), rusqlite::Error> {
         let conn = self.conn.lock().unwrap();

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use lauda_server::adapters::http::app_router_with_events_and_tokens;
+use lauda_server::adapters::http::app_router_with_events_tokens_and_stores;
 use lauda_server::adapters::{InMemoryMailBackend, SqliteServiceTokenStore};
 use lauda_types::ServiceTokenScope;
 
@@ -47,6 +47,57 @@ fn log_tokens_store_status(
         (_, Err(e)) => {
             tracing::error!(
                 "lauda-server: não foi possível contar os tokens de serviço ativos da base aberta: {}",
+                e
+            );
+        }
+    }
+}
+
+/// Registra em log quais bases de CardDAV/CalDAV o servidor abriu e quantos
+/// registros cada uma contém (ticket #215, no padrão do #190). Sem isto, um
+/// DAV "ligado" apontando pra base errada/vazia é indistinguível de um DAV
+/// funcionando — e o `None` silencioso que reprovou o #204 volta sem deixar
+/// rastro. Nenhum valor de contato ou evento é registrado, só caminho e
+/// contagem.
+fn log_dav_stores_status(stores: &lauda_server::dav_stores::DavStores) {
+    match (&stores.contacts_path, stores.contacts.count_contacts()) {
+        (Some(path), Ok(count)) => {
+            tracing::info!(
+                "lauda-server: base de contatos (CardDAV) aberta em {} ({} contato(s))",
+                path.display(),
+                count
+            );
+        }
+        (None, Ok(count)) => {
+            tracing::warn!(
+                "lauda-server: ATENÇÃO: base de contatos (CardDAV) EM MEMÓRIA ({} contato(s)); nada persiste entre reinícios",
+                count
+            );
+        }
+        (_, Err(e)) => {
+            tracing::error!(
+                "lauda-server: não foi possível contar os contatos da base aberta: {}",
+                e
+            );
+        }
+    }
+    match (&stores.calendar_path, stores.calendar.count_events()) {
+        (Some(path), Ok(count)) => {
+            tracing::info!(
+                "lauda-server: base de agenda (CalDAV) aberta em {} ({} evento(s))",
+                path.display(),
+                count
+            );
+        }
+        (None, Ok(count)) => {
+            tracing::warn!(
+                "lauda-server: ATENÇÃO: base de agenda (CalDAV) EM MEMÓRIA ({} evento(s)); nada persiste entre reinícios",
+                count
+            );
+        }
+        (_, Err(e)) => {
+            tracing::error!(
+                "lauda-server: não foi possível contar os eventos da base aberta: {}",
                 e
             );
         }
@@ -195,6 +246,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tokens_store = resolve_tokens_store(maildir_path.as_ref());
     log_tokens_store_status(&tokens_store, maildir_path.as_ref());
 
+    // Stores de CardDAV/CalDAV abertas de verdade no boot (ticket #215):
+    // sem isto o AppState nasce com as duas em `None` e o plano de dados
+    // DAV fica desligado (contato 501, agenda 503 — validação do #204).
+    // Falha ao abrir é falha de boot, nunca degradação silenciosa.
+    let dav_stores = match lauda_server::dav_stores::resolve_dav_stores(maildir_path.as_deref()) {
+        Ok(stores) => stores,
+        Err(err) => {
+            eprintln!("lauda-server: {err}");
+            std::process::exit(1);
+        }
+    };
+    log_dav_stores_status(&dav_stores);
+
     // Usuários de autenticação por senha (login HTTP e Basic do CardDAV/
     // CalDAV) vêm de LAUDA_BASIC_USERS, nunca de literal no código (ticket
     // #213): sem a variável, a lista é vazia e nenhum usuário por senha é
@@ -294,7 +358,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         m
     };
-    let app = app_router_with_events_and_tokens(backend, jwt_secret, events_tx, tokens_store);
+    let app = app_router_with_events_tokens_and_stores(
+        backend,
+        jwt_secret,
+        events_tx,
+        tokens_store,
+        dav_stores.contacts.clone(),
+        dav_stores.calendar.clone(),
+    );
 
     let listener = tokio::net::TcpListener::bind(&listen_addr).await?;
     tracing::info!("lauda-server escutando em {}", listen_addr);
