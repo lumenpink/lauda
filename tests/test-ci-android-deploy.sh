@@ -38,7 +38,7 @@ check_not_present() {
 }
 
 # 1. Verificar container canônico no job deploy-apk
-check_present "$WORKFLOW" "image:\s*gambi\.2lp\.in/lumen/gost-ci-android:latest" "Job deploy-apk utiliza container canônico gost-ci-android:latest"
+check_present "$WORKFLOW" "image:\s*ghcr\.io/lumenpink/gost-ci-android:latest" "Job deploy-apk utiliza container canônico gost-ci-android:latest"
 
 # 2. Verificar parametrização dinâmica de variáveis em publish-nightly.sh
 check_present "$PUBLISH_SCRIPT" 'JAVA_HOME="?\$\{JAVA_HOME:-' "JAVA_HOME parametrizado dinamicamente com fallback"
@@ -76,7 +76,7 @@ cp "$WORKFLOW" "$TEMP_WORKFLOW"
 
 # Mutação 1: Remoção do container gost-ci-android
 sed -i '/gost-ci-android/d' "$TEMP_WORKFLOW"
-if grep -qE "image:\s*gambi\.2lp\.in/lumen/gost-ci-android:latest" "$TEMP_WORKFLOW"; then
+if grep -qE "image:\s*ghcr\.io/lumenpink/gost-ci-android:latest" "$TEMP_WORKFLOW"; then
     echo "  [FAIL] Mutação 1 falhou: remoção de container não foi detectada!"
     FAILED=1
 else

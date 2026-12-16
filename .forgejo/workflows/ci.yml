@@ -18,7 +18,7 @@ jobs:
     name: "Rust Test, Lint & E2E (GOST-CI)"
     runs-on: ubuntu-latest
     container:
-      image: gambi.2lp.in/lumen/gost-ci-wasm:latest
+      image: ghcr.io/lumenpink/gost-ci-wasm:latest
     env:
       no_proxy: "localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in"
       NO_PROXY: "localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in"
@@ -55,7 +55,7 @@ jobs:
     needs: [test]
     if: github.ref == 'refs/heads/main'
     container:
-      image: gambi.2lp.in/lumen/gost-ci-wasm:latest
+      image: ghcr.io/lumenpink/gost-ci-wasm:latest
     env:
       no_proxy: "localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in"
       NO_PROXY: "localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in"
@@ -108,7 +108,7 @@ jobs:
     needs: [test, deploy-web, deploy-apk, deploy-server]
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     container:
-      image: gambi.2lp.in/lumen/gost-ci-cross:latest
+      image: ghcr.io/lumenpink/gost-ci-cross:latest
     env:
       no_proxy: "localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in"
       NO_PROXY: "localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in"
@@ -245,7 +245,7 @@ jobs:
     needs: [test, deploy-web]
     if: github.ref == 'refs/heads/main'
     container:
-      image: gambi.2lp.in/lumen/gost-ci-android:latest
+      image: ghcr.io/lumenpink/gost-ci-android:latest
     env:
       no_proxy: "localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in"
       NO_PROXY: "localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in"
