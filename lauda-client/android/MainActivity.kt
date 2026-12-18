@@ -8,6 +8,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import `in`.twolp.lauda.LaudaAccount
 import `in`.twolp.lauda.LaudaSyncWorker
 import java.util.concurrent.TimeUnit
 
@@ -23,6 +24,13 @@ class MainActivity : WryActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Conta Android (#225): espelha a sessão do app (session.json) na conta
+        // do AccountManager, para o login interno também criar/atualizar a conta
+        try {
+            LaudaAccount.syncAccountFromSessionFile(applicationContext)
+        } catch (e: Exception) {
+            android.util.Log.e("MainActivity", "Erro ao espelhar sessão na conta Android: ${e.message}")
+        }
         // Fast Resume Sync: ao retornar ao primeiro plano, avisa para disparar sincronização imediata
         webViewRef?.evaluateJavascript(
             "(function() { if (window.__lauda_trigger_sync) window.__lauda_trigger_sync(); })()"

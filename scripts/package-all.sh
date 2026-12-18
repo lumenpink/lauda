@@ -119,6 +119,7 @@ if [ "$DO_BUILD_APK" = true ]; then
     echo "-> Assegurando ícones canônicos oficiais Android..."
     python3 "$SCRIPT_DIR/gerar-recursos-android.py"
     "$REPO_ROOT/tests/test-android-icons.sh"
+    "$REPO_ROOT/tests/test-android-authenticator.sh"
 
     NDK_CHECK_DIR="${ANDROID_NDK_HOME:-/opt/android-sdk/ndk/27.2.12479018}"
     if [ ! -d "$NDK_CHECK_DIR" ] && [ -d "/opt/android-ndk/android-ndk-r27c" ]; then
