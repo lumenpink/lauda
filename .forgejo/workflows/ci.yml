@@ -55,7 +55,7 @@ jobs:
     needs: [test]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     container:
-      image: gambi.2lp.in/lumen/gost-ci-wasm:latest
+      image: ghcr.io/lumenpink/gost-ci-wasm:latest
     env:
       no_proxy: "localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in"
       NO_PROXY: "localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in"
