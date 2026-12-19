@@ -5,7 +5,10 @@
 # O job version-bump é quem devolve o VERSION calculado pelo cccp à main
 # depois do merge pela forja. Este teste trava o contrato dele no
 # workflow: gatilho, imagem com cccp, histórico completo, [skip ci],
-# guarda anti-laço e push com retry/rebase. As verificações são feitas
+# guarda anti-laço e a rota do PR curto com auto-merge (gost#85): a
+# protection da main recusa push direto (run 3757), então o bump nasce
+# na branch chore/version-bump-<NNN>, vira PR e a forja mergeia quando
+# os checks ficam verdes no head exato. As verificações são feitas
 # sobre a seção do job, não sobre o arquivo inteiro.
 # ==============================================================================
 set -uo pipefail
@@ -55,9 +58,30 @@ need "escrita do VERSION pelo cccp" "gen-version -f dev -w"
 need "regenera os manifestos do site" "sync-version-manifests.sh"
 need "commit de bump carrega [skip ci]" "[skip ci]"
 need "guarda anti-laço olha a mensagem do HEAD" "head_commit"
-need "push de volta para a main" "git push origin main"
-need "push com rebase em caso de corrida" "pull --rebase"
 need "identidade do bot de versão" "Lauda Version Bot"
+need "branch curta do bump (gost#85)" "chore/version-bump-"
+need "abre PR pela API da forja" "/pulls"
+need "auto-merge quando os checks passam" "merge_when_checks_succeed"
+need "merge preso ao head exato" "head_commit_id"
+need "branch do bump apagada após o merge" "delete_branch_after_merge"
+need "credencial da esteira pra API" "GAMBI_2LP_IN_TOKEN"
+
+# Push direto na main é o desenho recusado pela protection (run 3757)
+if echo "$JOB_SECTION" | grep -qF "git push origin main"; then
+    echo "  [FAIL] job version-bump empurra direto na main (rota é o PR curto, gost#85)"
+    FAILED=1
+else
+    echo "  [PASS] job version-bump não empurra direto na main"
+fi
+
+# O merge do bump carrega [skip ci] e não dispara run; sem o dispatch
+# manual não há como rodar a CD sobre a main já bumpada na mesma rodada
+if grep -qF "workflow_dispatch" "$WORKFLOW"; then
+    echo "  [PASS] workflow tem gatilho workflow_dispatch"
+else
+    echo "  [FAIL] workflow sem gatilho workflow_dispatch"
+    FAILED=1
+fi
 
 # O job não pode instalar nada em runtime (CI hermética, GOST)
 if echo "$JOB_SECTION" | grep -qE "cargo install|apt-get install|apt install|curl .*\|.*sh|rustup"; then
