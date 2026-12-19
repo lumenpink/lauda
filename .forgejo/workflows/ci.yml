@@ -49,6 +49,63 @@ jobs:
             echo "Aviso: site/lauda.apk não presente no checkout inicial (verificação postergada para deploy-apk)"
           fi
 
+  version-bump:
+    name: "Version Bump pós-merge (cccp)"
+    runs-on: ubuntu-latest
+    needs: [test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    container:
+      image: ghcr.io/lumenpink/gost-ci-wasm:latest
+    env:
+      no_proxy: "localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in"
+      NO_PROXY: "localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in"
+    steps:
+      - name: "Checkout repository (histórico completo e tags)"
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: "Calcular versão pela regra do cccp e commitar de volta"
+        run: |
+          # Guarda anti-laço: o commit de bump (ou qualquer [skip ci])
+          # não pode gerar um novo bump.
+          if echo "${{ github.event.head_commit.message }}" | grep -qiF "[skip ci]"; then
+            echo "HEAD já é commit de bump/[skip ci]; nada a fazer."
+            exit 0
+          fi
+
+          OLD_VERSION="$(tr -d '[:space:]' < VERSION)"
+          cccp gen-version -f dev -w
+          NEW_VERSION="$(tr -d '[:space:]' < VERSION)"
+
+          if [ "$OLD_VERSION" = "$NEW_VERSION" ]; then
+            echo "Versão já sincronizada ($NEW_VERSION); nenhum commit necessário."
+            git checkout -- site/version.json site/version-nightly.json 2>/dev/null || true
+            exit 0
+          fi
+
+          ./scripts/sync-version-manifests.sh
+
+          git config user.name "Lauda Version Bot"
+          git config user.email "bot@2lp.in"
+          git add -u
+          git add site/version.json site/version-nightly.json
+          git commit -m "chore(version): bump para ${NEW_VERSION} (ref #233) [skip ci]"
+
+          for attempt in 1 2 3 4 5; do
+            if git push origin main; then
+              echo "✓ Commit de bump publicado na main: ${NEW_VERSION}"
+              break
+            fi
+            echo "⚠️ Push do bump falhou (tentativa $attempt/5). Reexecutando pull --rebase..."
+            git pull --rebase origin main || true
+            sleep 3
+            if [ "$attempt" -eq 5 ]; then
+              echo "❌ ERRO CRÍTICO: não foi possível publicar o commit de bump após 5 tentativas." >&2
+              exit 1
+            fi
+          done
+
   deploy-web:
     name: "Build Dioxus WebAssembly & Deploy to Cloudflare"
     runs-on: ubuntu-latest

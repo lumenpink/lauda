@@ -38,7 +38,10 @@ BASE_VERSION="$(cat "$REPO_ROOT/VERSION" | tr -d '[:space:]')"
 DATE_STR="$(date +%Y%m%d)"
 GIT_HASH="$(git rev-parse --short HEAD)"
 NIGHTLY_VERSION="$BASE_VERSION"
-VERSION_CODE="$(date +%y%m%d%H)"
+# Ticket #233: versionCode derivado da versão canônica (fonte única),
+# usando a data do commit HEAD — nunca o relógio solto da máquina.
+HEAD_DATE="$(git -C "$REPO_ROOT" log -1 --format=%cd --date=format:%Y%m%d)"
+VERSION_CODE="$("$SCRIPT_DIR/version-code.sh" "$BASE_VERSION" "$HEAD_DATE")"
 PUBLISHED_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 
 echo "-> Versão Base (versionName): $BASE_VERSION"
