@@ -66,8 +66,11 @@ APK é carimbado por fórmulas locais dos scripts, sem fonte única.
 - `versionCode` passa a ser derivado da versão por uma função testável
   (`scripts/version-code.sh`): dada a string canônica
   `MAJOR.MINOR.PATCH-dev.NNN+...`, produz
-  `AAAAMMDD * 1000 + (NNN mod 1000)` usando a **data do commit HEAD**
-  (não o relógio da máquina), ex.: `20261218 * 1000 + 307 = 20261218307`.
+  `AAMMDD * 1000 + (NNN mod 1000)` usando a **data do commit HEAD**
+  (não o relógio da máquina), ex.: `261218 * 1000 + 307 = 261218307`.
+  (Correção da fase 5: a redação original usava AAAAMMDD, cujo produto
+  estoura o teto de 2.100.000.000 do Android — os testes da fase 4
+  pegaram a conta errada antes de qualquer build.)
   - Maior que todos os códigos já publicados (262, 267, 26121519).
   - Monotônico: a data do HEAD nunca anda para trás entre merges e,
     dentro do mesmo dia, o NNN cresce a cada commit.

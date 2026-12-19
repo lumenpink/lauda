@@ -4,7 +4,7 @@
 #
 # Contrato de scripts/version-code.sh:
 #   version-code.sh <VERSAO_CANONICA> <DATA_HEAD_AAAAMMDD>
-#   -> imprime AAAAMMDD * 1000 + (NNN mod 1000), onde NNN é o contador
+#   -> imprime AAMMDD * 1000 + (NNN mod 1000), onde NNN é o contador
 #      "-dev.NNN" da versão calculada pelo cccp (0 quando ausente).
 # O código precisa ser monotônico, maior que qualquer código já
 # publicado (262, 267 e os ~26,1 milhões do carimbo de data legado) e
@@ -45,16 +45,16 @@ fi
 echo "=== [TEST] Derivação do versionCode (Ticket #233) ==="
 
 # Caso canônico atual: dev.307 com HEAD em 2026-12-18
-check_eq "dev.307 @20261218" "20261218307" "$("$SCRIPT" "0.6.0-dev.307+20261218.6422224" "20261218")"
+check_eq "dev.307 @20261218" "261218307" "$("$SCRIPT" "0.6.0-dev.307+20261218.6422224" "20261218")"
 
 # Sem metadados de build
-check_eq "dev.262 @20261212" "20261212262" "$("$SCRIPT" "0.6.0-dev.262" "20261212")"
+check_eq "dev.262 @20261212" "261212262" "$("$SCRIPT" "0.6.0-dev.262" "20261212")"
 
 # NNN com 4 dígitos entra pelo mod 1000, sem estourar a casa do dia
-check_eq "dev.1234 @20270101" "20270101234" "$("$SCRIPT" "0.7.0-dev.1234+20270101.abcdef0" "20270101")"
+check_eq "dev.1234 @20270101" "270101234" "$("$SCRIPT" "0.7.0-dev.1234+20270101.abcdef0" "20270101")"
 
 # Estável (sem -dev): NNN = 0
-check_eq "estável 0.6.0 @20270102" "20270102000" "$("$SCRIPT" "0.6.0" "20270102")"
+check_eq "estável 0.6.0 @20270102" "270102000" "$("$SCRIPT" "0.6.0" "20270102")"
 
 # Vence todos os códigos já publicados
 CODE_NOVO="$("$SCRIPT" "0.6.0-dev.307+20261218.6422224" "20261218")"

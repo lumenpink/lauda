@@ -110,14 +110,14 @@ fn version_code(version: &str, head_date: &str) -> i64 {
 fn version_code_deriva_da_versao_calculada() {
     assert_eq!(
         version_code("0.6.0-dev.307+20261218.6422224", "20261218"),
-        20261218307
+        261218307
     );
-    assert_eq!(version_code("0.6.0-dev.262", "20261212"), 20261212262);
+    assert_eq!(version_code("0.6.0-dev.262", "20261212"), 261212262);
     assert_eq!(
         version_code("0.7.0-dev.1234+20270101.abcdef0", "20270101"),
-        20270101234
+        270101234
     );
-    assert_eq!(version_code("0.6.0", "20270102"), 20270102000);
+    assert_eq!(version_code("0.6.0", "20270102"), 270102000);
 }
 
 #[test]
