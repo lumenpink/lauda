@@ -8,6 +8,7 @@ on:
     tags:
       - "v*"
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -59,18 +60,20 @@ jobs:
     env:
       no_proxy: "localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in"
       NO_PROXY: "localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in"
+      GAMBI_2LP_IN_TOKEN: ${{ secrets.GAMBI_2LP_IN_TOKEN }}
+      AUTO_TOKEN: ${{ github.token }}
     steps:
       - name: "Checkout repository (histórico completo e tags)"
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: "Calcular versão pela regra do cccp e commitar de volta"
+      - name: "Calcular versão pela regra do cccp e entregar via PR curto (gost#85)"
         run: |
-          # Guarda anti-laço: o commit de bump (ou qualquer [skip ci])
+          # Guarda anti-laço: o merge de um bump (ou qualquer [skip ci])
           # não pode gerar um novo bump.
           if echo "${{ github.event.head_commit.message }}" | grep -qiF "[skip ci]"; then
-            echo "HEAD já é commit de bump/[skip ci]; nada a fazer."
+            echo "HEAD já é merge de bump/[skip ci]; nada a fazer."
             exit 0
           fi
 
@@ -88,23 +91,117 @@ jobs:
 
           git config user.name "Lauda Version Bot"
           git config user.email "bot@2lp.in"
-          git add -u
-          git add site/version.json site/version-nightly.json
-          git commit -m "chore(version): bump para ${NEW_VERSION} (ref #233) [skip ci]"
 
-          for attempt in 1 2 3 4 5; do
-            if git push origin main; then
-              echo "✓ Commit de bump publicado na main: ${NEW_VERSION}"
-              break
-            fi
-            echo "⚠️ Push do bump falhou (tentativa $attempt/5). Reexecutando pull --rebase..."
-            git pull --rebase origin main || true
-            sleep 3
-            if [ "$attempt" -eq 5 ]; then
-              echo "❌ ERRO CRÍTICO: não foi possível publicar o commit de bump após 5 tentativas." >&2
-              exit 1
+          NNN="$(printf '%s' "$NEW_VERSION" | sed -nE 's/.*-dev\.([0-9]+).*/\1/p')"
+          if [ -z "$NNN" ]; then
+            echo "❌ ERRO CRÍTICO: versão calculada sem -dev.NNN: $NEW_VERSION" >&2
+            exit 1
+          fi
+          BUMP_BRANCH="chore/version-bump-${NNN}"
+
+          # A protection da main recusa push direto (run 3757, #233):
+          # o commit de bump nasce na branch curta e volta por PR.
+          # A mensagem do commit NÃO carrega [skip ci] de propósito:
+          # quem carrega é a mensagem do merge, senão a CI do próprio
+          # PR de bump seria pulada e o auto-merge nunca dispararia.
+          if git ls-remote --exit-code origin "refs/heads/${BUMP_BRANCH}" >/dev/null 2>&1; then
+            git fetch --quiet origin "$BUMP_BRANCH"
+            BUMP_SHA="$(git rev-parse FETCH_HEAD)"
+            echo "Branch de bump já existia; reutilizando head ${BUMP_SHA}."
+          else
+            git checkout -b "$BUMP_BRANCH"
+            git add -u
+            git add site/version.json site/version-nightly.json
+            git commit -m "chore(version): bump para ${NEW_VERSION} (ref #233)"
+            git push origin "$BUMP_BRANCH"
+            BUMP_SHA="$(git rev-parse HEAD)"
+          fi
+          echo "✓ Commit de bump em ${BUMP_BRANCH} (${BUMP_SHA})."
+
+          # PR curto + auto-merge nativo da forja (gost#85): a forja
+          # mergeia server-side quando a CI do PR ficar verde no head
+          # exato; este job não espera segurando o runner.
+          API_ROOT="${{ github.server_url }}/api/v1"
+          FORGE_TOKEN=""
+          for candidate in "${GAMBI_2LP_IN_TOKEN:-}" "${AUTO_TOKEN:-}"; do
+            if [ -n "$candidate" ]; then
+              code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: token ${candidate}" "${API_ROOT}/user" || true)"
+              if [ "$code" = "200" ]; then
+                FORGE_TOKEN="$candidate"
+                break
+              fi
             fi
           done
+          if [ -z "$FORGE_TOKEN" ]; then
+            echo "❌ ERRO CRÍTICO: nenhuma credencial da esteira respondeu na API da forja; bump não entregue." >&2
+            exit 1
+          fi
+
+          export FORGE_TOKEN API_ROOT BUMP_BRANCH BUMP_SHA NEW_VERSION
+          export REPO_PATH="/repos/${{ github.repository }}"
+          node --input-type=module <<'NODEEOF'
+          const apiRoot = process.env.API_ROOT;
+          const repo = process.env.REPO_PATH;
+          const token = process.env.FORGE_TOKEN;
+          const branch = process.env.BUMP_BRANCH;
+          const sha = process.env.BUMP_SHA;
+          const version = process.env.NEW_VERSION;
+
+          async function api(method, path, body) {
+            const res = await fetch(`${apiRoot}${path}`, {
+              method,
+              headers: {
+                Authorization: `token ${token}`,
+                "Content-Type": "application/json",
+                Accept: "application/json",
+              },
+              body: body ? JSON.stringify(body) : undefined,
+            });
+            const text = await res.text();
+            let json = null;
+            try { json = text ? JSON.parse(text) : null; } catch { /* corpo vazio */ }
+            return { status: res.status, json, text };
+          }
+
+          const me = await api("GET", "/user");
+          console.log(`Ator da forja neste job: ${me.json?.login ?? "desconhecido"}`);
+
+          let pr = null;
+          const list = await api("GET", `${repo}/pulls?state=open&limit=50`);
+          if (Array.isArray(list.json)) {
+            pr = list.json.find((p) => p.head && p.head.ref === branch) ?? null;
+          }
+          if (pr) {
+            console.log(`PR de bump já aberto: #${pr.number} (${branch}); reutilizando.`);
+          } else {
+            const created = await api("POST", `${repo}/pulls`, {
+              title: `chore(version): bump para ${version} (ref #233)`,
+              body: "PR automático do job `version-bump` (ticket #233).\n\nDevolve à main a versão calculada pelo cccp e os manifestos sincronizados, pela rota do PR curto com auto-merge (gost#85): a protection da main recusa push direto (run 3757).\n\nO auto-merge está agendado com `merge_when_checks_succeed`, preso ao head exato; a mensagem do merge carrega `[skip ci]` pra cadeia de bumps terminar aqui.",
+              head: branch,
+              base: "main",
+            });
+            if (created.status < 200 || created.status >= 300) {
+              console.error(`❌ Falha ao abrir o PR de bump: HTTP ${created.status}: ${created.text}`);
+              process.exit(1);
+            }
+            pr = created.json;
+            console.log(`PR de bump aberto: #${pr.number} (${branch}).`);
+          }
+
+          const merge = await api("POST", `${repo}/pulls/${pr.number}/merge`, {
+            Do: "merge",
+            MergeTitleField: `chore(version): bump para ${version} (ref #233) [skip ci]`,
+            MergeMessageField: `Auto-merge agendado pelo job version-bump (#233) com merge_when_checks_succeed, preso ao head ${sha}.`,
+            head_commit_id: sha,
+            merge_when_checks_succeed: true,
+            delete_branch_after_merge: true,
+          });
+          if (merge.status < 200 || merge.status >= 300) {
+            console.error(`❌ Falha ao agendar o auto-merge do PR #${pr.number}: HTTP ${merge.status}: ${merge.text}`);
+            process.exit(1);
+          }
+          console.log(`✓ Auto-merge agendado pro PR #${pr.number} (head ${sha}); a forja mergeia quando a CI do PR ficar verde.`);
+          NODEEOF
 
   deploy-web:
     name: "Build Dioxus WebAssembly & Deploy to Cloudflare"

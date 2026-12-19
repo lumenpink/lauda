@@ -174,6 +174,12 @@ commit do bot). Muda só a **entrega** do commit:
    `[skip ci]`, cada bump geraria outro (o NNN é função do HEAD: o
    próprio commit de bump muda o HEAD e, portanto, a versão calculada)
    — a cadeia não terminaria nunca.
+   **Refino de implementação (ph5):** o `[skip ci]` mora **só** na
+   mensagem do merge (título + corpo via API), nunca na mensagem do
+   commit de bump em si — se o commit head do PR carregasse `[skip ci]`,
+   a forja pularia a CI do próprio PR e o auto-merge agendado nunca
+   dispararia. É o inverso do desenho original, onde o commit ia
+   direto pra main e precisava carregar o marcador ele mesmo.
 
 ## Gatilho `workflow_dispatch` (adição operacional)
 
