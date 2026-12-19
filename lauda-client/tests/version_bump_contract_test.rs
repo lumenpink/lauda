@@ -1,0 +1,157 @@
+//! Contrato do bump de versão na esteira (Ticket #233).
+//!
+//! Trava em teste o conserto da fonte única de versão:
+//! 1. O workflow da casa tem o job `version-bump` com o contrato
+//!    completo (gatilho, imagem com cccp, histórico, [skip ci], push).
+//! 2. `scripts/version-code.sh` deriva o versionCode Android da versão
+//!    calculada pelo cccp de forma monotônica e acima de todos os
+//!    códigos já publicados.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("lauda-client tem diretório pai (raiz do repo)")
+        .to_path_buf()
+}
+
+fn workflow_text() -> String {
+    let path = repo_root().join(".forgejo/workflows/ci.yml");
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("workflow ilegível em {}: {e}", path.display()))
+}
+
+/// Extrai a seção do job `version-bump:` (jobs têm indentação de 2
+/// espaços; a seção vai até o próximo job no mesmo nível).
+fn version_bump_section(workflow: &str) -> String {
+    let mut in_job = false;
+    let mut section = String::new();
+    for line in workflow.lines() {
+        if line.starts_with("  version-bump:") {
+            in_job = true;
+        } else if in_job
+            && line.starts_with("  ")
+            && !line.starts_with("   ")
+            && line.trim_end().ends_with(':')
+            && !line.starts_with("  version-bump:")
+        {
+            break;
+        }
+        if in_job {
+            section.push_str(line);
+            section.push('\n');
+        }
+    }
+    section
+}
+
+#[test]
+fn workflow_tem_job_version_bump_com_contrato_completo() {
+    let workflow = workflow_text();
+    let job = version_bump_section(&workflow);
+    assert!(
+        !job.is_empty(),
+        "job version-bump ausente em .forgejo/workflows/ci.yml"
+    );
+    for needle in [
+        "needs: [test]",
+        "github.ref == 'refs/heads/main'",
+        "gost-ci-wasm",
+        "fetch-depth: 0",
+        "cccp gen-version",
+        "gen-version -f dev -w",
+        "sync-version-manifests.sh",
+        "[skip ci]",
+        "head_commit",
+        "git push origin main",
+        "pull --rebase",
+        "Lauda Version Bot",
+    ] {
+        assert!(
+            job.contains(needle),
+            "job version-bump sem o trecho obrigatório: {needle}"
+        );
+    }
+    for forbidden in ["cargo install", "apt-get install", "rustup"] {
+        assert!(
+            !job.contains(forbidden),
+            "job version-bump instala ferramenta em runtime ({forbidden}); CI deve ser hermética"
+        );
+    }
+}
+
+fn version_code(version: &str, head_date: &str) -> i64 {
+    let script = repo_root().join("scripts/version-code.sh");
+    assert!(
+        script.exists(),
+        "scripts/version-code.sh ausente (derivação do versionCode é dele)"
+    );
+    let output = Command::new("bash")
+        .arg(&script)
+        .arg(version)
+        .arg(head_date)
+        .output()
+        .expect("falha ao executar scripts/version-code.sh");
+    assert!(
+        output.status.success(),
+        "version-code.sh falhou para {version}@{head_date}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .expect("saída do version-code.sh não é UTF-8")
+        .trim()
+        .parse::<i64>()
+        .expect("version-code.sh não imprimiu um inteiro")
+}
+
+#[test]
+fn version_code_deriva_da_versao_calculada() {
+    assert_eq!(
+        version_code("0.6.0-dev.307+20261218.6422224", "20261218"),
+        20261218307
+    );
+    assert_eq!(version_code("0.6.0-dev.262", "20261212"), 20261212262);
+    assert_eq!(
+        version_code("0.7.0-dev.1234+20270101.abcdef0", "20270101"),
+        20270101234
+    );
+    assert_eq!(version_code("0.6.0", "20270102"), 20270102000);
+}
+
+#[test]
+fn version_code_eh_monotonico_e_vence_os_publicados() {
+    let novo = version_code("0.6.0-dev.307+20261218.6422224", "20261218");
+    assert!(novo > 267, "deve vencer o 267 relatado no aparelho: {novo}");
+    assert!(novo > 262, "deve vencer o 262 do índice: {novo}");
+    assert!(
+        novo > 26121519,
+        "deve vencer o carimbo de data legado já publicado: {novo}"
+    );
+    assert!(novo < 2_100_000_000, "teto do Android: {novo}");
+
+    let seguinte = version_code("0.6.0-dev.308+20261218.aaaaaaa", "20261218");
+    assert!(seguinte > novo, "mesmo dia, dev seguinte deve ser maior");
+    let dia_seguinte = version_code("0.7.0-dev.1+20261219.bbbbbbb", "20261219");
+    assert!(
+        dia_seguinte > novo,
+        "dia seguinte deve ser maior mesmo com NNN menor"
+    );
+}
+
+#[test]
+fn version_code_rejeita_versao_invalida() {
+    let script = repo_root().join("scripts/version-code.sh");
+    assert!(script.exists(), "scripts/version-code.sh ausente");
+    let output = Command::new("bash")
+        .arg(&script)
+        .arg("lixo")
+        .arg("20261218")
+        .output()
+        .expect("falha ao executar scripts/version-code.sh");
+    assert!(
+        !output.status.success(),
+        "versão inválida deve falhar (fail-fast)"
+    );
+}
