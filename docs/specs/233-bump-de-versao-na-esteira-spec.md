@@ -119,3 +119,102 @@ Uma fonte, três superfícies.
 2. O publish seguinte (próximo merge) gera o APK com `versionName` =
    `VERSION` bumpado e `versionCode` derivado — registrado no laudo o
    que for provado nesta rodada e o que depende do próximo publish.
+
+---
+
+# Adendo (2026-12-19) — Rota do PR curto com auto-merge (gost#85)
+
+## Por que o desenho original mudou
+
+O desenho da seção 1 foi implementado e mergeado (PR #235), mas a
+prova de ponta falhou no último passo: no run 3757 o job gerou o commit
+`chore(version): bump para 0.6.0-dev.312+20261219.a54e11d (ref #233)
+[skip ci]`, e o push direto foi **recusado nas 5 tentativas** pela
+branch protection da main (`pre-receive hook declined`; conferido pela
+API: `protected=true`, `user_can_push=false`, `user_can_merge=true`
+para a identidade da Blau). Criar whitelist de push pro bot está
+vedado pelo gost#85. O commit dev.312 morreu na workspace do runner —
+fica **superseded** pelo bump recalculado sobre o HEAD final desta
+rodada (a regra do cccp é determinística por HEAD; o número novo nasce
+do histórico novo, não se transplanta o órfão).
+
+**Decisão da Lumen (2026-12-19 08:28 -03):** rota 1 das opções do
+bloqueio — **bump via PR curto com auto-merge do bot, padrão gost#85**.
+
+## Novo desenho do passo final do job `version-bump`
+
+Os passos 1–3 da seção 1 não mudam (cálculo pelo cccp, manifestos,
+commit do bot). Muda só a **entrega** do commit:
+
+1. O commit de bump nasce na branch curta **`chore/version-bump-<NNN>`**
+   (NNN extraído da versão calculada), empurrada com a credencial que o
+   checkout já persiste (push em branch não protegida; o run 3757
+   provou que essa credencial autentica — só a main protegida recusou).
+2. O job abre o **PR contra a main** pela API da forja
+   (`POST /repos/{owner}/{repo}/pulls`). Idempotência: se já houver PR
+   aberto com essa head, ele é reutilizado (retry de job não duplica).
+3. O job agenda o **auto-merge nativo da forja**:
+   `POST /repos/{owner}/{repo}/pulls/{n}/merge` com
+   `merge_when_checks_succeed: true`, `head_commit_id` = SHA exato do
+   commit de bump (o merge só vale pra aquele head), título/mensagem de
+   merge com **`[skip ci]`** e `delete_branch_after_merge: true`.
+   A forja mergeia server-side quando a CI do PR ficar verde naquele
+   head — o job **não espera segurando o runner** (sem risco de
+   deadlock de slot e sem merge manual).
+4. **Credencial da API**: a que a esteira já usa pras operações de
+   forja — `secrets.GAMBI_2LP_IN_TOKEN` (mesma dos jobs de publish),
+   com fallback pro token automático do workflow
+   (`secrets.GITHUB_TOKEN`). O job registra no log **qual ator** agiu
+   (`GET /user`), nunca o valor do token. Sem credencial capaz de criar
+   PR e mergear, o job falha ruidoso — não improvisa outra rota.
+5. **Anti-laço em duas camadas** (inalterado + reforçado): o merge do
+   PR de bump carrega `[skip ci]`, então o push dele na main não
+   dispara workflow nenhum; e a guarda do job pela mensagem do HEAD
+   continua existindo pra qualquer push manual equivalente. Sem o
+   `[skip ci]`, cada bump geraria outro (o NNN é função do HEAD: o
+   próprio commit de bump muda o HEAD e, portanto, a versão calculada)
+   — a cadeia não terminaria nunca.
+
+## Gatilho `workflow_dispatch` (adição operacional)
+
+O workflow ganha o gatilho `workflow_dispatch`. Motivo: o merge do PR
+de bump, por carregar `[skip ci]`, não dispara CD — o APK com o
+`VERSION` novo só sairia no próximo merge qualquer. O dispatch manual
+permite rodar a esteira sobre a main já bumpada na mesma rodada (prova
+de ponta completa) e serve de operabilidade permanente (re-rodar a CD
+sem commit vazio). O job `version-bump` continua restrito a
+`event_name == 'push'`: num run de dispatch ele é pulado, então o
+dispatch **não** gera bump novo.
+
+## Testes (fase 4, adendo)
+
+O contrato do #233 é atualizado pro novo desenho, nos dois espelhos
+(Rust `version_bump_contract_test` e shell
+`test-version-bump-workflow.sh`):
+
+- **Some**: `git push origin main` e `pull --rebase` como padrões
+  obrigatórios do job (viram **proibidos**: push direto na main é o
+  desenho recusado).
+- **Entram como obrigatórios**: branch `chore/version-bump-`, abertura
+  de PR pela API (`/pulls`), `merge_when_checks_succeed`,
+  `head_commit_id`, `delete_branch_after_merge`, credencial da esteira
+  (`GAMBI_2LP_IN_TOKEN`), e o gatilho `workflow_dispatch` no workflow.
+- Permanecem: `needs: [test]`, push só na main, imagem `gost-ci-wasm`,
+  `fetch-depth: 0`, `cccp gen-version -f dev -w`,
+  `sync-version-manifests.sh`, `[skip ci]`, guarda `head_commit`,
+  identidade `Lauda Version Bot`, hermeticidade (nada instala em
+  runtime) e toda a suíte do `version-code.sh`.
+
+## Prova na ponta (critério desta rodada)
+
+1. O merge DESTE adendo dispara o job novo; o job abre sozinho o PR de
+   bump; o PR mergeia com CI verde no head exato; a main passa a ter
+   `VERSION` novo (dev.313 ou o que a regra calcular no HEAD final) e
+   `site/version.json` acompanhando.
+2. Nenhum segundo bump em cadeia: nenhum PR de bump adicional nem run
+   de push gerado pelo merge do bump (`[skip ci]` segurou).
+3. Dispatch da esteira sobre a main bumpada → CD publica o APK com
+   `versionName` = `VERSION` novo e `versionCode` derivado monotônico,
+   conferido na ponta (índice vivo da Pratilera, `index-v1.json`).
+4. O laudo ph9 registra o destino do commit dev.312 órfão: superseded
+   pelo bump calculado no HEAD novo (item 1).
