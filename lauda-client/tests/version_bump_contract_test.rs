@@ -2,7 +2,11 @@
 //!
 //! Trava em teste o conserto da fonte única de versão:
 //! 1. O workflow da casa tem o job `version-bump` com o contrato
-//!    completo (gatilho, imagem com cccp, histórico, [skip ci], push).
+//!    completo (gatilho, imagem com cccp, histórico, [skip ci]) e a
+//!    entrega pela rota do PR curto com auto-merge (gost#85): a
+//!    protection da main recusa push direto, então o commit de bump
+//!    nasce na branch `chore/version-bump-<NNN>`, vira PR e é mergeado
+//!    pela forja quando os checks ficam verdes no head exato.
 //! 2. `scripts/version-code.sh` deriva o versionCode Android da versão
 //!    calculada pelo cccp de forma monotônica e acima de todos os
 //!    códigos já publicados.
@@ -65,9 +69,14 @@ fn workflow_tem_job_version_bump_com_contrato_completo() {
         "sync-version-manifests.sh",
         "[skip ci]",
         "head_commit",
-        "git push origin main",
-        "pull --rebase",
         "Lauda Version Bot",
+        // Rota do PR curto com auto-merge (gost#85, adendo 2026-12-19):
+        "chore/version-bump-",
+        "/pulls",
+        "merge_when_checks_succeed",
+        "head_commit_id",
+        "delete_branch_after_merge",
+        "GAMBI_2LP_IN_TOKEN",
     ] {
         assert!(
             job.contains(needle),
@@ -80,6 +89,17 @@ fn workflow_tem_job_version_bump_com_contrato_completo() {
             "job version-bump instala ferramenta em runtime ({forbidden}); CI deve ser hermética"
         );
     }
+    assert!(
+        !job.contains("git push origin main"),
+        "job version-bump NÃO pode empurrar direto na main: a protection \
+         recusa (run 3757) e a rota aprovada é o PR curto (gost#85)"
+    );
+    assert!(
+        workflow.contains("workflow_dispatch"),
+        "workflow sem gatilho workflow_dispatch: sem ele não há como \
+         rodar a CD sobre a main já bumpada na mesma rodada (o merge do \
+         bump carrega [skip ci] e não dispara run)"
+    );
 }
 
 fn version_code(version: &str, head_date: &str) -> i64 {
