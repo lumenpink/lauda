@@ -771,6 +771,51 @@ impl SqliteIndexStore {
 
         Ok(())
     }
+    /// Migra as linhas do índice da caixa `old` para `new` (renomeação de
+    /// pasta, ticket #221): a caixa exata e todas as subpastas
+    /// (`old/...`), nas duas tabelas e no índice vetorial em memória. Os
+    /// UIDs não mudam — o `dovecot-uidlist` viaja com o diretório —, então
+    /// a identidade composta (caixa, uid) muda só no componente caixa e
+    /// nenhuma linha fica órfã sob o nome antigo.
+    pub fn rename_mailbox(&self, old: &str, new: &str) -> Result<(), rusqlite::Error> {
+        {
+            let mut conn = self.write_conn.lock().unwrap();
+            let tx = conn.transaction()?;
+            for table in ["indexed_documents", "inverted_index"] {
+                tx.execute(
+                    &format!("UPDATE {table} SET mailbox = ?1 WHERE mailbox = ?2"),
+                    params![new, old],
+                )?;
+                tx.execute(
+                    &format!(
+                        "UPDATE {table} SET mailbox = ?1 || SUBSTR(mailbox, LENGTH(?2) + 1) \
+                         WHERE SUBSTR(mailbox, 1, LENGTH(?2) + 1) = ?2 || '/'"
+                    ),
+                    params![new, old],
+                )?;
+            }
+            tx.commit()?;
+        }
+
+        let mut indexes = self.vector_indexes.write().unwrap();
+        if let Some(idx) = indexes.remove(old) {
+            indexes.insert(new.to_string(), idx);
+        }
+        let prefix = format!("{}/", old);
+        let keys: Vec<String> = indexes
+            .keys()
+            .filter(|k| k.starts_with(&prefix))
+            .cloned()
+            .collect();
+        for key in keys {
+            if let Some(idx) = indexes.remove(&key) {
+                indexes.insert(format!("{}{}", new, &key[old.len()..]), idx);
+            }
+        }
+
+        Ok(())
+    }
+
     /// Retorna todos os UIDs atualmente presentes no banco para a caixa postal informada.
     pub fn get_indexed_uids(&self, mailbox: &str) -> Result<HashSet<u32>, rusqlite::Error> {
         let conn = self.read_conn.lock().unwrap();

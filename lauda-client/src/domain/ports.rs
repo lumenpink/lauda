@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use lauda_types::{
-    ComposeForm, LoginRequest, MailboxInfo, Message, MessageEnvelope, SearchResult, TokenResponse,
+    ComposeForm, LoginRequest, MailboxInfo, MailboxMutationOutcome, Message, MessageEnvelope,
+    SearchResult, TokenResponse,
 };
 use thiserror::Error;
 
@@ -30,6 +31,19 @@ pub struct CalendarSyncResponse {
 pub trait MailApiClient: Send + Sync {
     async fn login(&self, req: &LoginRequest) -> Result<TokenResponse, ClientError>;
     async fn list_mailboxes(&self, token: &str) -> Result<Vec<MailboxInfo>, ClientError>;
+    /// Gestão de pastas (ticket #221).
+    async fn create_mailbox(&self, token: &str, name: &str) -> Result<MailboxInfo, ClientError>;
+    async fn rename_mailbox(
+        &self,
+        token: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<MailboxMutationOutcome, ClientError>;
+    async fn delete_mailbox(
+        &self,
+        token: &str,
+        name: &str,
+    ) -> Result<MailboxMutationOutcome, ClientError>;
     async fn list_messages(
         &self,
         token: &str,

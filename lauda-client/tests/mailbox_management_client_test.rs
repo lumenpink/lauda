@@ -63,9 +63,19 @@ async fn test_client_mailbox_refusals_surface_as_errors() {
     assert!(client.create_mailbox("token", "Com.Ponto").await.is_err());
     // Especial não se cria, renomeia nem exclui
     assert!(client.create_mailbox("token", "Sent").await.is_err());
-    assert!(client.rename_mailbox("token", "INBOX", "Entrada").await.is_err());
+    assert!(
+        client
+            .rename_mailbox("token", "INBOX", "Entrada")
+            .await
+            .is_err()
+    );
     assert!(client.delete_mailbox("token", "INBOX").await.is_err());
     // Inexistente
-    assert!(client.rename_mailbox("token", "Fantasma", "Novo").await.is_err());
+    assert!(
+        client
+            .rename_mailbox("token", "Fantasma", "Novo")
+            .await
+            .is_err()
+    );
     assert!(client.delete_mailbox("token", "Fantasma").await.is_err());
 }

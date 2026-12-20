@@ -29,7 +29,10 @@ pub use calendar::{
 };
 pub use compose::{AttachmentUpload, ComposeForm, ComposeResponse, Draft};
 pub use contact::{ContactEntry, ContactInfo, ContactSyncRequest, ContactSyncResponse};
-pub use mailbox::MailboxInfo;
+pub use mailbox::{
+    CreateMailboxRequest, DeleteMailboxRequest, MailboxInfo, MailboxMutationOutcome,
+    RenameMailboxRequest,
+};
 pub use message::{
     AttachmentMeta, MailboxSyncStatus, Message, MessageEnvelope, SearchResult, ThreadDetail,
     ThreadMessageItem, ThreadSummary, ViewMode,
@@ -37,5 +40,6 @@ pub use message::{
 pub use phone::{NormalizedPhone, PhoneError, PhoneKind, PhoneNormalizer};
 pub use sieve::{
     ConditionField, MatchType, SieveAction, SieveCondition, SieveRule, SieveScriptBundle,
-    generate_sieve_script, parse_sieve_script, predict_rule_from_envelope,
+    fileinto_references, generate_sieve_script, parse_sieve_script, predict_rule_from_envelope,
+    rename_fileinto_references,
 };

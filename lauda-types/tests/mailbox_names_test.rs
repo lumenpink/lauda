@@ -54,7 +54,9 @@ fn test_validate_rejects_overlong_names() {
 
 #[test]
 fn test_validate_rejects_special_names() {
-    for name in ["INBOX", "Sent", "sent", "DRAFTS", "Trash", "Junk", "Spam", "Archive", "All"] {
+    for name in [
+        "INBOX", "Sent", "sent", "DRAFTS", "Trash", "Junk", "Spam", "Archive", "All",
+    ] {
         assert!(
             validate_mailbox_name(name).is_err(),
             "nome reservado deveria ser recusado na validação: {name}"
@@ -64,7 +66,9 @@ fn test_validate_rejects_special_names() {
 
 #[test]
 fn test_is_special_mailbox() {
-    for name in ["INBOX", "inbox", "Sent", "Drafts", "Trash", "Junk", "Spam", "Archive", "All"] {
+    for name in [
+        "INBOX", "inbox", "Sent", "Drafts", "Trash", "Junk", "Spam", "Archive", "All",
+    ] {
         assert!(is_special_mailbox(name), "{name} deveria ser especial");
     }
     for name in ["Projetos", "Cartas/Sent", "Listas", "All/Projetos"] {

@@ -74,7 +74,8 @@ destino do rename:
 - duplicidade case-insensitive com caixa existente recusada (409);
 - rename: destino ≠ origem e destino não pode ser descendente da origem.
 
-Nome inválido retorna 400 e **nada é criado/tocado em disco**.
+Nome inválido retorna 422 (`BackendError::Unprocessable`, o mapeamento
+da casa em `map_backend_error`) e **nada é criado/tocado em disco**.
 
 ### 5. Identidade (caixa, uid) na renomeação e o índice
 

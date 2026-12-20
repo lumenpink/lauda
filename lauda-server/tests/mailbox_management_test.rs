@@ -67,7 +67,10 @@ async fn test_create_mailbox_appears_in_listing_and_on_disk() {
 
     // Maildir++: .Projetos com cur/new/tmp
     for sub in ["cur", "new", "tmp"] {
-        assert!(tmp.path().join(".Projetos").join(sub).is_dir(), "falta {sub}");
+        assert!(
+            tmp.path().join(".Projetos").join(sub).is_dir(),
+            "falta {sub}"
+        );
     }
     assert!(names(&backend).await.contains(&"Projetos".to_string()));
 }
@@ -77,15 +80,15 @@ async fn test_create_nested_mailbox_creates_parents() {
     let tmp = tempfile::tempdir().unwrap();
     let backend = maildir_backend(&tmp);
 
-    backend
-        .create_mailbox("lumen", "Listas/Dev")
-        .await
-        .unwrap();
+    backend.create_mailbox("lumen", "Listas/Dev").await.unwrap();
     assert!(tmp.path().join(".Listas.Dev").join("cur").is_dir());
     assert!(tmp.path().join(".Listas").join("cur").is_dir());
     let ns = names(&backend).await;
     assert!(ns.contains(&"Listas".to_string()), "mãe aparece: {ns:?}");
-    assert!(ns.contains(&"Listas/Dev".to_string()), "filha aparece: {ns:?}");
+    assert!(
+        ns.contains(&"Listas/Dev".to_string()),
+        "filha aparece: {ns:?}"
+    );
 }
 
 #[tokio::test]
@@ -114,7 +117,10 @@ async fn test_create_duplicate_and_invalid_do_not_touch_disk() {
         .map(|e| e.file_name().to_string_lossy().to_string())
         .filter(|n| n.starts_with('.') && !n.ends_with(".db"))
         .collect();
-    assert!(!dirs.iter().any(|d| d.contains("Ponto")), "lixo em disco: {dirs:?}");
+    assert!(
+        !dirs.iter().any(|d| d.contains("Ponto")),
+        "lixo em disco: {dirs:?}"
+    );
 }
 
 #[tokio::test]
@@ -172,10 +178,16 @@ async fn test_rename_rewrites_sieve_and_reports_rules() {
         .rename_mailbox("lumen", "Projetos", "Trabalho")
         .await
         .unwrap();
-    assert_eq!(outcome.sieve_rules_updated, vec!["Projetos antigos".to_string()]);
+    assert_eq!(
+        outcome.sieve_rules_updated,
+        vec!["Projetos antigos".to_string()]
+    );
 
     let script = backend.get_sieve_script("lumen").await.unwrap();
-    assert!(script.contains("fileinto \"Trabalho\";"), "script: {script}");
+    assert!(
+        script.contains("fileinto \"Trabalho\";"),
+        "script: {script}"
+    );
     assert!(!script.contains("fileinto \"Projetos\";"));
     // Referência de outra pasta fica intacta
     assert!(script.contains("fileinto \"Listas/Dev\";"));
@@ -195,7 +207,10 @@ async fn test_rename_parent_rewrites_subfolder_dirs_and_sieve_prefix() {
         .rename_mailbox("lumen", "Listas", "Coleções")
         .await
         .unwrap();
-    assert_eq!(outcome.sieve_rules_updated, vec!["Listas da Lumen".to_string()]);
+    assert_eq!(
+        outcome.sieve_rules_updated,
+        vec!["Listas da Lumen".to_string()]
+    );
     assert!(tmp.path().join(".Coleções.Dev").join("cur").is_dir());
     assert!(tmp.path().join(".Coleções").join("cur").is_dir());
     let script = backend.get_sieve_script("lumen").await.unwrap();
@@ -395,7 +410,9 @@ async fn login(app: &axum::Router) -> String {
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let body = resp.into_body().collect().await.unwrap().to_bytes();
-    serde_json::from_slice::<TokenResponse>(&body).unwrap().token
+    serde_json::from_slice::<TokenResponse>(&body)
+        .unwrap()
+        .token
 }
 
 async fn call(
@@ -416,7 +433,11 @@ async fn call(
         }
         None => Body::empty(),
     };
-    let resp = app.clone().oneshot(builder.body(body).unwrap()).await.unwrap();
+    let resp = app
+        .clone()
+        .oneshot(builder.body(body).unwrap())
+        .await
+        .unwrap();
     let status = resp.status();
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     (status, String::from_utf8_lossy(&bytes).to_string())
