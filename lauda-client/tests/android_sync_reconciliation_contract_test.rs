@@ -68,7 +68,7 @@ fn test_calendar_engine_contract() {
         "\"PUT\"",
         "\"DELETE\"",
         "calendar_sync_token",
-        "blockingGetAuthToken",
+        "LaudaSyncSupport",
         "numIoExceptions",
         "numAuthExceptions",
     ] {
@@ -81,7 +81,8 @@ fn test_calendar_engine_contract() {
 
 #[test]
 fn test_publish_nightly_copies_sync_engines() {
-    let script_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../scripts/publish-nightly.sh");
+    let script_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../scripts/publish-nightly.sh");
     let script = std::fs::read_to_string(&script_path).expect("publish-nightly.sh deve existir");
     assert!(
         script.contains("LaudaContactsSync.kt"),
@@ -105,9 +106,8 @@ fn test_contacts_sync_request_carries_push_fields() {
         "deleted_ids default deve ser vazio"
     );
 
-    let full: lauda_types::contact::ContactSyncRequest = serde_json::from_str(
-        r#"{"sync_token":"ts:5","deleted_ids":["c1"],"upserts":[]}"#,
-    )
-    .expect("request com push deve parsear");
+    let full: lauda_types::contact::ContactSyncRequest =
+        serde_json::from_str(r#"{"sync_token":"ts:5","deleted_ids":["c1"],"upserts":[]}"#)
+            .expect("request com push deve parsear");
     assert_eq!(full.deleted_ids, vec!["c1".to_string()]);
 }

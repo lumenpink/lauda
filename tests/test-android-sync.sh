@@ -70,7 +70,7 @@ check "calendário fala com /dav/calendars/" grep -q "/dav/calendars/" "$CALENDA
 check "calendário sobe via PUT" grep -q '"PUT"' "$CALENDAR_KT"
 check "calendário exclui via DELETE" grep -q '"DELETE"' "$CALENDAR_KT"
 check "token de sync de calendário persistido" grep -q "calendar_sync_token" "$CALENDAR_KT"
-check "sessão via blockingGetAuthToken" grep -q "blockingGetAuthToken" "$CALENDAR_KT"
+check "calendário usa a peça de sessão compartilhada" grep -q "LaudaSyncSupport" "$CALENDAR_KT"
 
 # --- 4. Erros visíveis no SyncResult ---------------------------------------------
 check "contatos contam erro de IO no SyncResult" grep -q "numIoExceptions" "$CONTACTS_KT"

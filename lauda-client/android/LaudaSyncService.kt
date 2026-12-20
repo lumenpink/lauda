@@ -21,8 +21,15 @@ class LaudaSyncAdapter(context: Context, autoInitialize: Boolean) :
         provider: ContentProviderClient?,
         syncResult: SyncResult?
     ) {
-        Log.i("LaudaSyncAdapter", "Disparando sincronização nativa de contatos para conta: ${account?.name}")
-        // A reconciliação real consome o lote gerado pelo módulo Rust (lauda-types::android_sync)
+        val result = syncResult ?: SyncResult()
+        if (account == null) {
+            Log.e("LaudaSyncAdapter", "onPerformSync sem conta; nada a reconciliar")
+            result.stats.numSkippedEntries++
+            return
+        }
+        // A reconciliação real vive no motor (ticket #238): ContactsContract
+        // <-> POST /contacts/sync, erros pelos contadores do SyncResult.
+        LaudaContactsSync.reconcile(context, account, result)
     }
 }
 

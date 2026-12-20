@@ -42,6 +42,7 @@ async fn test_sqlite_contacts_crud_and_incremental_sync() {
     let sync_req_initial = ContactSyncRequest {
         sync_token: None,
         limit: Some(100),
+        ..Default::default()
     };
     let initial_sync = store
         .sync_contacts("lumen", &sync_req_initial)
@@ -75,6 +76,7 @@ async fn test_sqlite_contacts_crud_and_incremental_sync() {
     let sync_req_inc = ContactSyncRequest {
         sync_token: Some(token_1.clone()),
         limit: Some(100),
+        ..Default::default()
     };
     let inc_sync = store
         .sync_contacts("lumen", &sync_req_inc)
@@ -96,6 +98,7 @@ async fn test_sqlite_contacts_crud_and_incremental_sync() {
     let sync_req_tombstone = ContactSyncRequest {
         sync_token: Some(token_2),
         limit: Some(100),
+        ..Default::default()
     };
     let tombstone_sync = store
         .sync_contacts("lumen", &sync_req_tombstone)
@@ -114,9 +117,7 @@ fn contact_fixture(id: &str, name: &str, email: &str, updated_at: u64) -> Contac
         phone_numbers: vec![],
         birthday: None,
         notes: None,
-        vcard_raw: format!(
-            "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:{name}\r\nEMAIL:{email}\r\nEND:VCARD"
-        ),
+        vcard_raw: format!("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:{name}\r\nEMAIL:{email}\r\nEND:VCARD"),
         has_autocrypt: false,
         autocrypt_fingerprint: None,
         etag: "android-v1".to_string(),
