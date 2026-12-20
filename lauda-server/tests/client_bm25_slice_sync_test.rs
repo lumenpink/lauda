@@ -157,3 +157,42 @@ fn test_client_bm25_ranking_term_frequencies_without_neural_scoring() {
     assert_eq!(matches[0], 2);
     assert_eq!(matches[1], 1);
 }
+
+#[test]
+fn test_get_recent_slice_window_boundary_uses_relative_dates() {
+    // Guarda determinística da semântica da janela de `get_recent_slice`:
+    // as datas são relativas ao relógio (nunca fixas), pros dois lados do corte.
+    // Documento de 29 dias atrás entra na fatia de 30; o de 40 dias, não.
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("test_index_window.db");
+    let store = SqliteIndexStore::open(&db_path).unwrap();
+    store.init_schema().unwrap();
+
+    let date_days_ago = |days_ago: i64| {
+        (chrono::Utc::now() - chrono::Duration::days(days_ago)).to_rfc3339()
+    };
+    let mk_doc = |uid: u32, days_ago: i64| IndexedDoc {
+        uid,
+        mailbox: "INBOX".to_string(),
+        sender: "janela@empresa.com".to_string(),
+        subject: "Janela da Fatia".to_string(),
+        date: date_days_ago(days_ago),
+        is_read: true,
+        is_flagged: false,
+        has_attachments: false,
+        subject_terms: HashSet::from_iter(vec!["janela".to_string()]),
+        sender_terms: HashSet::from_iter(vec!["janela".to_string()]),
+        term_frequencies: std::collections::HashMap::from([("janela".to_string(), 1)]),
+        doc_len: 10,
+        recipients_to: String::new(),
+        recipients_cc: String::new(),
+        segment_embeddings: Vec::new(),
+    };
+
+    store.save_document("INBOX", &mk_doc(201, 29), 0).unwrap();
+    store.save_document("INBOX", &mk_doc(202, 40), 0).unwrap();
+
+    let slice = store.get_recent_slice("INBOX", 30).unwrap();
+    assert_eq!(slice.len(), 1);
+    assert_eq!(slice[0].uid, 201);
+}
