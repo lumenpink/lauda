@@ -186,6 +186,18 @@ async fn test_push_contacts_upload_lww_and_tombstones() {
         .expect("Contato segue existindo");
     assert_eq!(atual.display_name.as_deref(), Some("Nome Novo"));
 
+    // 3b. Empate de updated_at: aplica a do aparelho (spec D5).
+    let empate = contact_fixture("dev-1", "Nome do Empate", "um@exemplo.org", 1_728_800_000);
+    let server_wins = store
+        .push_contacts("lumen", &[empate], &[], 1_728_800_500)
+        .expect("Push de edição empatada");
+    assert!(server_wins.is_empty(), "empate não é vitória do servidor");
+    let atual = store
+        .get_contact_by_id("lumen", "dev-1")
+        .expect("Buscar após empate")
+        .expect("Contato segue existindo");
+    assert_eq!(atual.display_name.as_deref(), Some("Nome do Empate"));
+
     // 4. Exclusão pela subida vira tombstone visível no pull seguinte.
     let server_wins = store
         .push_contacts("lumen", &[], &["dev-1".to_string()], 1_728_900_000)
