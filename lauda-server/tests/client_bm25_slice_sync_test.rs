@@ -11,12 +11,17 @@ fn test_get_recent_slice_purges_segment_embeddings_for_client_sync() {
     let store = SqliteIndexStore::open(&db_path).unwrap();
     store.init_schema().unwrap();
 
+    // Data relativa ao relógio: a fatia é dos últimos 30 dias a contar de
+    // Utc::now(); uma data fixa vira bomba de tempo quando o relógio cruza a
+    // fronteira da janela (lauda#241).
+    let msg_date = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
+
     let msg = Message {
         envelope: MessageEnvelope {
             uid: 101,
             subject: "Reunião de Alinhamento Semanal".to_string(),
             sender: "coordenacao@empresa.com".to_string(),
-            date: "2026-11-20T10:00:00Z".to_string(),
+            date: msg_date,
             is_read: true,
             is_flagged: false,
             has_attachments: false,
