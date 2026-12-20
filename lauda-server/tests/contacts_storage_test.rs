@@ -103,3 +103,110 @@ async fn test_sqlite_contacts_crud_and_incremental_sync() {
     assert_eq!(tombstone_sync.updated.len(), 0);
     assert_eq!(tombstone_sync.deleted_ids, vec!["c1-uuid-1234".to_string()]);
 }
+
+fn contact_fixture(id: &str, name: &str, email: &str, updated_at: u64) -> ContactEntry {
+    ContactEntry {
+        id: id.to_string(),
+        username: "aparelho".to_string(),
+        display_name: Some(name.to_string()),
+        primary_email: email.to_string(),
+        secondary_emails: vec![],
+        phone_numbers: vec![],
+        birthday: None,
+        notes: None,
+        vcard_raw: format!(
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:{name}\r\nEMAIL:{email}\r\nEND:VCARD"
+        ),
+        has_autocrypt: false,
+        autocrypt_fingerprint: None,
+        etag: "android-v1".to_string(),
+        version: 1,
+        created_at: updated_at,
+        updated_at,
+        deleted_at: None,
+    }
+}
+
+#[tokio::test]
+async fn test_push_contacts_upload_lww_and_tombstones() {
+    let temp_dir = tempfile::tempdir().expect("Criar tempdir");
+    let db_path = temp_dir.path().join("contacts-push.db");
+    let store = SqliteContactsStore::open(&db_path).expect("Inicializar banco SQLite de contatos");
+
+    // 1. Subida de contato novo: o username do payload é ignorado e o da
+    //    autenticação ("lumen") é forçado.
+    let novo = contact_fixture("dev-1", "Aparelho Um", "um@exemplo.org", 1_728_700_000);
+    let server_wins = store
+        .push_contacts("lumen", &[novo], &[], 1_728_700_000)
+        .expect("Push de contato novo");
+    assert!(server_wins.is_empty(), "criação não tem conflito");
+    let gravado = store
+        .get_contact_by_id("lumen", "dev-1")
+        .expect("Buscar contato subido")
+        .expect("Contato deve existir sob o username da autenticação");
+    assert_eq!(gravado.username, "lumen");
+    assert_eq!(gravado.display_name.as_deref(), Some("Aparelho Um"));
+    assert!(
+        store
+            .get_contact_by_id("aparelho", "dev-1")
+            .expect("Buscar sob username do payload")
+            .is_none(),
+        "nada pode ser gravado sob o username do payload"
+    );
+
+    // 2. Edição velha (updated_at menor) perde: o servidor mantém a sua
+    //    versão e a devolve na lista de "server wins" pra convergência.
+    let velha = contact_fixture("dev-1", "Nome Velho", "um@exemplo.org", 1_728_600_000);
+    let server_wins = store
+        .push_contacts("lumen", &[velha], &[], 1_728_700_100)
+        .expect("Push de edição velha");
+    assert_eq!(server_wins.len(), 1, "servidor deve vencer o conflito");
+    assert_eq!(server_wins[0].id, "dev-1");
+    assert_eq!(
+        server_wins[0].display_name.as_deref(),
+        Some("Aparelho Um"),
+        "a entrada devolvida é a do servidor"
+    );
+    let atual = store
+        .get_contact_by_id("lumen", "dev-1")
+        .expect("Buscar após conflito")
+        .expect("Contato segue existindo");
+    assert_eq!(atual.display_name.as_deref(), Some("Aparelho Um"));
+
+    // 3. Edição nova (updated_at maior) vence e é aplicada.
+    let fresca = contact_fixture("dev-1", "Nome Novo", "um@exemplo.org", 1_728_800_000);
+    let server_wins = store
+        .push_contacts("lumen", &[fresca], &[], 1_728_800_000)
+        .expect("Push de edição nova");
+    assert!(server_wins.is_empty());
+    let atual = store
+        .get_contact_by_id("lumen", "dev-1")
+        .expect("Buscar após edição nova")
+        .expect("Contato segue existindo");
+    assert_eq!(atual.display_name.as_deref(), Some("Nome Novo"));
+
+    // 4. Exclusão pela subida vira tombstone visível no pull seguinte.
+    let server_wins = store
+        .push_contacts("lumen", &[], &["dev-1".to_string()], 1_728_900_000)
+        .expect("Push de exclusão");
+    assert!(server_wins.is_empty());
+    assert!(
+        store
+            .get_contact_by_id("lumen", "dev-1")
+            .expect("Buscar após exclusão")
+            .is_none(),
+        "contato excluído some das consultas ativas"
+    );
+    let pull = store
+        .sync_contacts(
+            "lumen",
+            &ContactSyncRequest {
+                sync_token: None,
+                limit: Some(100),
+                ..Default::default()
+            },
+        )
+        .expect("Pull após push");
+    assert_eq!(pull.deleted_ids, vec!["dev-1".to_string()]);
+    assert!(pull.updated.is_empty());
+}
