@@ -235,6 +235,37 @@ impl SqliteContactsStore {
         })
     }
 
+    /// Aplica a subida de um cliente (ticket #238): cria/edita contatos e
+    /// registra exclusões como tombstones, com último-a-escrever-vence por
+    /// `updated_at`. O `username` gravado é sempre o da autenticação — o do
+    /// payload é ignorado. Devolve as entradas em que o servidor venceu o
+    /// conflito (a dele é mais nova), pra resposta de sync fazer o cliente
+    /// convergir pra versão do servidor.
+    pub fn push_contacts(
+        &self,
+        username: &str,
+        upserts: &[ContactEntry],
+        deleted_ids: &[String],
+        now_ts: u64,
+    ) -> Result<Vec<ContactEntry>, rusqlite::Error> {
+        let mut server_wins = Vec::new();
+        for incoming in upserts {
+            let mut entry = incoming.clone();
+            entry.username = username.to_string();
+            entry.deleted_at = None;
+            match self.get_contact_by_id(username, &entry.id)? {
+                Some(existing) if existing.updated_at > entry.updated_at => {
+                    server_wins.push(existing);
+                }
+                _ => self.upsert_contact(&entry)?,
+            }
+        }
+        for id in deleted_ids {
+            self.delete_contact(username, id, now_ts)?;
+        }
+        Ok(server_wins)
+    }
+
     /// Realiza soft-delete de um contato para registrar tombstone.
     pub fn delete_contact(
         &self,

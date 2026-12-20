@@ -790,9 +790,32 @@ async fn sync_contacts_handler(
         StatusCode::NOT_IMPLEMENTED,
         "Contacts store não configurado".to_string(),
     ))?;
-    let resp = store
+    // Subida do cliente (ticket #238): aplica upserts/exclusões antes da
+    // descida; as entradas em que o servidor venceu o conflito voltam em
+    // `updated` pra o cliente convergir pra versão do servidor.
+    let mut server_wins = Vec::new();
+    if !payload.upserts.is_empty() || !payload.deleted_ids.is_empty() {
+        let now_ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        server_wins = store
+            .push_contacts(
+                &auth.username,
+                &payload.upserts,
+                &payload.deleted_ids,
+                now_ts,
+            )
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+    let mut resp = store
         .sync_contacts(&auth.username, &payload)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    for entry in server_wins {
+        if !resp.updated.iter().any(|e| e.id == entry.id) {
+            resp.updated.push(entry);
+        }
+    }
     Ok(Json(resp))
 }
 

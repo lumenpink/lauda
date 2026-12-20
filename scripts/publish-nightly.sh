@@ -231,7 +231,7 @@ fi
 # Injetar serviços de sincronização e autenticador Kotlin em in/twolp/lauda/
 LAUDA_KOTLIN_DIR="$REPO_ROOT/target/dx/lauda-client/release/android/app/app/src/main/kotlin/in/twolp/lauda"
 mkdir -p "$LAUDA_KOTLIN_DIR"
-for kt_file in LaudaAuthenticatorService.kt LaudaAccount.kt LaudaLoginActivity.kt LaudaSyncService.kt LaudaCalendarSyncService.kt LaudaSyncWorker.kt LaudaPushReceiver.kt; do
+for kt_file in LaudaAuthenticatorService.kt LaudaAccount.kt LaudaLoginActivity.kt LaudaSyncService.kt LaudaCalendarSyncService.kt LaudaContactsSync.kt LaudaCalendarSync.kt LaudaSyncWorker.kt LaudaPushReceiver.kt; do
     if [ -f "$REPO_ROOT/lauda-client/android/$kt_file" ]; then
         echo "-> Sincronizando $kt_file em $LAUDA_KOTLIN_DIR..."
         cp "$REPO_ROOT/lauda-client/android/$kt_file" "$LAUDA_KOTLIN_DIR/$kt_file"

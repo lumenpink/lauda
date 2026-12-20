@@ -278,6 +278,7 @@ async fn addressbook_collection_handler(
             let sync_req = ContactSyncRequest {
                 sync_token,
                 limit: Some(500),
+                ..Default::default()
             };
 
             let sync_resp = match store.sync_contacts(&username, &sync_req) {
