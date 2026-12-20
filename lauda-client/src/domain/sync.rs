@@ -764,6 +764,7 @@ where
         let req = lauda_types::contact::ContactSyncRequest {
             sync_token: current_sync_token,
             limit: Some(100),
+            ..Default::default()
         };
         if let Ok(resp) = client.sync_contacts(token, &req).await {
             result.contacts_updated = resp.updated.len();

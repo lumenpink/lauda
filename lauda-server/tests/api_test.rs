@@ -503,6 +503,7 @@ async fn test_contacts_sync_endpoint_and_client_cache_reconciliation() {
     let sync_req = lauda_types::contact::ContactSyncRequest {
         sync_token: None,
         limit: Some(10),
+        ..Default::default()
     };
     let req = Request::builder()
         .method("POST")

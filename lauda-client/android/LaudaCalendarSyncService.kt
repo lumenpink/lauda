@@ -21,8 +21,15 @@ class LaudaCalendarSyncAdapter(context: Context, autoInitialize: Boolean) :
         provider: ContentProviderClient?,
         syncResult: SyncResult?
     ) {
-        Log.i("LaudaCalendarSync", "Disparando sincronização nativa de calendário para conta: ${account?.name}")
-        // A reconciliação real consome o lote gerado pelo módulo Rust (lauda-types::android_calendar_sync)
+        val result = syncResult ?: SyncResult()
+        if (account == null) {
+            Log.e("LaudaCalendarSync", "onPerformSync sem conta; nada a reconciliar")
+            result.stats.numSkippedEntries++
+            return
+        }
+        // A reconciliação real vive no motor (ticket #238): CalendarContract
+        // <-> CalDAV embarcado, erros pelos contadores do SyncResult.
+        LaudaCalendarSync.reconcile(context, account, result)
     }
 }
 

@@ -128,6 +128,15 @@ pub struct ContactSyncRequest {
     /// Limite de registros a retornar por página.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
+    /// Contatos que o cliente está subindo (criação/edição) — ticket #238.
+    /// O servidor aplica a subida antes de computar a descida da mesma
+    /// requisição, com último-a-escrever-vence por `updated_at`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upserts: Vec<ContactEntry>,
+    /// IDs que o cliente excluiu localmente — ticket #238. Viram tombstone
+    /// no servidor (`delete_contact`), nunca delete físico.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deleted_ids: Vec<String>,
 }
 
 /// Resposta de sincronização incremental contendo alterações e tombstones.
