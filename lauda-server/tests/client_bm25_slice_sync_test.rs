@@ -173,9 +173,8 @@ fn test_get_recent_slice_window_boundary_uses_relative_dates() {
     let store = SqliteIndexStore::open(&db_path).unwrap();
     store.init_schema().unwrap();
 
-    let date_days_ago = |days_ago: i64| {
-        (chrono::Utc::now() - chrono::Duration::days(days_ago)).to_rfc3339()
-    };
+    let date_days_ago =
+        |days_ago: i64| (chrono::Utc::now() - chrono::Duration::days(days_ago)).to_rfc3339();
     let mk_doc = |uid: u32, days_ago: i64| IndexedDoc {
         uid,
         mailbox: "INBOX".to_string(),
