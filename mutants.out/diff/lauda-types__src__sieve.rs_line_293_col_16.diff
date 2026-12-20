@@ -1,0 +1,21 @@
+--- lauda-types/src/sieve.rs
++++ delete ! in fileinto_references
+@@ -285,17 +285,17 @@
+         }
+         if line.starts_with("fileinto")
+             && let Some(target) = extract_quoted_value(line)
+             && fileinto_target_matches(&target, folder)
+         {
+             let name = current
+                 .clone()
+                 .unwrap_or_else(|| "(script manual)".to_string());
+-            if !refs.contains(&name) {
++            if  /* ~ changed by cargo-mutants ~ */refs.contains(&name) {
+                 refs.push(name);
+             }
+         }
+     }
+     refs
+ }
+ 
+ /// Reescreve os `fileinto` que referenciam `old` (exata ou prefixo de

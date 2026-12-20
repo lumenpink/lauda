@@ -1,0 +1,21 @@
+--- lauda-types/src/sieve.rs
++++ replace - with + in sieve_rule_marker
+@@ -246,17 +246,17 @@
+ 
+ /// Nome da regra dona da linha corrente ao varrer um script: marcadores
+ /// `# rule:[Nome]` abrem uma regra; `# disabled-rule:[Nome]` **fecha** o
+ /// contexto (na forma gerada por `generate_sieve_script`, regra
+ /// desabilitada é só o comentário, sem corpo — um `fileinto` depois dele
+ /// não pertence à regra desabilitada).
+ fn sieve_rule_marker(line: &str) -> Option<Option<String>> {
+     if line.starts_with("# rule:[") && line.ends_with(']') {
+-        Some(Some(line[8..line.len() - 1].to_string()))
++        Some(Some(line[8..line.len() + /* ~ changed by cargo-mutants ~ */ 1].to_string()))
+     } else if line.starts_with("# disabled-rule:[") {
+         Some(None)
+     } else {
+         None
+     }
+ }
+ 
+ /// Um `fileinto` referencia `folder` quando o alvo é a pasta exata ou uma

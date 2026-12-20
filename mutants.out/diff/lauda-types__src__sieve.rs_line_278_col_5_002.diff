@@ -1,0 +1,41 @@
+--- lauda-types/src/sieve.rs
++++ replace fileinto_references -> Vec<String> with vec!["xyzzy".into()]
+@@ -270,37 +270,17 @@
+ }
+ 
+ /// Nomes das regras cujo `fileinto` referencia `folder` (exata ou como
+ /// prefixo de subpasta), na ordem do script, sem repetir. `fileinto` fora
+ /// de bloco de regra é atribuído a `"(script manual)"`. Usado na exclusão
+ /// de pasta (ticket #221): regra apontando pra pasta morta nunca passa em
+ /// silêncio.
+ pub fn fileinto_references(script: &str, folder: &str) -> Vec<String> {
+-    let mut refs: Vec<String> = Vec::new();
+-    let mut current: Option<String> = None;
+-    for raw_line in script.lines() {
+-        let line = raw_line.trim();
+-        if let Some(marker) = sieve_rule_marker(line) {
+-            current = marker;
+-            continue;
+-        }
+-        if line.starts_with("fileinto")
+-            && let Some(target) = extract_quoted_value(line)
+-            && fileinto_target_matches(&target, folder)
+-        {
+-            let name = current
+-                .clone()
+-                .unwrap_or_else(|| "(script manual)".to_string());
+-            if !refs.contains(&name) {
+-                refs.push(name);
+-            }
+-        }
+-    }
+-    refs
++    vec!["xyzzy".into()] /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// Reescreve os `fileinto` que referenciam `old` (exata ou prefixo de
+ /// subpasta) para `new`, devolvendo o novo script e os nomes das regras
+ /// tocadas. Reescrita **textual mínima** (ticket #221, decisão 6): só as
+ /// linhas `fileinto` mudam; o resto do script — comentários, regras
+ /// desabilitadas, edições manuais — fica byte a byte. A substituição
+ /// dentro das aspas é segura porque nomes de pasta válidos não contêm

@@ -56,12 +56,8 @@ pub fn validate_mailbox_name(name: &str) -> Result<String, String> {
                 segment
             ));
         }
-        if segment == "." || segment == ".." {
-            return Err(format!(
-                "Nome de pasta inválido: o segmento '{}' não é permitido",
-                segment
-            ));
-        }
+        // Cobre também os segmentos "." e "..": qualquer '.' no segmento é
+        // recusado, o que mantém bijetivo o mapa nome ↔ diretório Maildir++.
         if segment.contains('.') {
             return Err(format!(
                 "Nome de pasta inválido: o segmento '{}' contém '.'; use '/' para subpastas",

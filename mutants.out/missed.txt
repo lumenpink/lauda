@@ -1,0 +1,1 @@
+lauda-types/src/mailbox.rs:59:27: replace || with && in validate_mailbox_name

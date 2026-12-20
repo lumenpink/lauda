@@ -1,0 +1,69 @@
+--- lauda-types/src/mailbox.rs
++++ replace validate_mailbox_name -> Result<String, String> with Ok(String::new())
+@@ -25,65 +25,17 @@
+ 
+ /// Valida um nome de pasta para criação ou destino de renomeação e devolve
+ /// o nome normalizado (após `trim`). Validação na borda (spec #221,
+ /// decisão 4): segmentos separados por `/`, sem `.` dentro do segmento
+ /// (manteria ambígua a bijeção nome↔diretório Maildir++), sem `"` nem `\`
+ /// (quebrariam a string do script Sieve), sem caracteres de controle, sem
+ /// espaços nas pontas de segmento e sem nomes reservados do sistema.
+ pub fn validate_mailbox_name(name: &str) -> Result<String, String> {
+-    let trimmed = name.trim();
+-    if trimmed.is_empty() {
+-        return Err("Nome da pasta não pode ser vazio".to_string());
+-    }
+-    if trimmed.chars().count() > 128 {
+-        return Err("Nome da pasta excede 128 caracteres".to_string());
+-    }
+-    if is_special_mailbox(trimmed) {
+-        return Err(format!(
+-            "'{}' é um nome reservado do sistema e não pode ser usado",
+-            trimmed
+-        ));
+-    }
+-    for segment in trimmed.split('/') {
+-        if segment.is_empty() {
+-            return Err(format!(
+-                "Nome de pasta inválido: '{}' tem um segmento vazio",
+-                trimmed
+-            ));
+-        }
+-        if segment != segment.trim() {
+-            return Err(format!(
+-                "Nome de pasta inválido: o segmento '{}' tem espaços nas pontas",
+-                segment
+-            ));
+-        }
+-        if segment == "." || segment == ".." {
+-            return Err(format!(
+-                "Nome de pasta inválido: o segmento '{}' não é permitido",
+-                segment
+-            ));
+-        }
+-        if segment.contains('.') {
+-            return Err(format!(
+-                "Nome de pasta inválido: o segmento '{}' contém '.'; use '/' para subpastas",
+-                segment
+-            ));
+-        }
+-        if segment
+-            .chars()
+-            .any(|c| c.is_control() || c == '"' || c == '\\')
+-        {
+-            return Err(format!(
+-                "Nome de pasta inválido: o segmento '{}' contém caracteres proibidos",
+-                segment
+-            ));
+-        }
+-    }
+-    Ok(trimmed.to_string())
++    Ok(String::new()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// Corpo de `POST /mailboxes` (ticket #221).
+ #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+ pub struct CreateMailboxRequest {
+     pub name: String,
+ }
+ 

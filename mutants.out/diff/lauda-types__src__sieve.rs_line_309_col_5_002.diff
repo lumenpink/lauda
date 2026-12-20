@@ -1,0 +1,59 @@
+--- lauda-types/src/sieve.rs
++++ replace rename_fileinto_references -> (String, Vec<String>) with (String::new(), vec!["xyzzy".into()])
+@@ -301,55 +301,17 @@
+ /// Reescreve os `fileinto` que referenciam `old` (exata ou prefixo de
+ /// subpasta) para `new`, devolvendo o novo script e os nomes das regras
+ /// tocadas. Reescrita **textual mínima** (ticket #221, decisão 6): só as
+ /// linhas `fileinto` mudam; o resto do script — comentários, regras
+ /// desabilitadas, edições manuais — fica byte a byte. A substituição
+ /// dentro das aspas é segura porque nomes de pasta válidos não contêm
+ /// `"` nem `\` (`validate_mailbox_name`).
+ pub fn rename_fileinto_references(script: &str, old: &str, new: &str) -> (String, Vec<String>) {
+-    let mut updated: Vec<String> = Vec::new();
+-    let mut current: Option<String> = None;
+-    let mut out = String::with_capacity(script.len());
+-    for chunk in script.split_inclusive('\n') {
+-        let line = chunk.trim_end_matches(['\r', '\n']);
+-        let trimmed = line.trim();
+-        if let Some(marker) = sieve_rule_marker(trimmed) {
+-            current = marker;
+-            out.push_str(chunk);
+-            continue;
+-        }
+-        let mut replaced: Option<String> = None;
+-        if trimmed.starts_with("fileinto")
+-            && let Some(target) = extract_quoted_value(trimmed)
+-            && fileinto_target_matches(&target, old)
+-        {
+-            let new_target = if target == old {
+-                new.to_string()
+-            } else {
+-                format!("{}{}", new, &target[old.len()..])
+-            };
+-            let needle = format!("\"{}\"", target);
+-            let candidate = chunk.replacen(&needle, &format!("\"{}\"", new_target), 1);
+-            if candidate != chunk {
+-                replaced = Some(candidate);
+-                let name = current
+-                    .clone()
+-                    .unwrap_or_else(|| "(script manual)".to_string());
+-                if !updated.contains(&name) {
+-                    updated.push(name);
+-                }
+-            }
+-        }
+-        match replaced {
+-            Some(text) => out.push_str(&text),
+-            None => out.push_str(chunk),
+-        }
+-    }
+-    (out, updated)
++    (String::new(), vec!["xyzzy".into()]) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// Infere regra preditiva inteligente a partir de um envelope de mensagem.
+ pub fn predict_rule_from_envelope(env: &MessageEnvelope) -> SieveRule {
+     // 1. Verificar prefixo entre colchetes no assunto (ex: "[lauda-dev]")
+     let trimmed_subject = env.subject.trim();
+     if trimmed_subject.starts_with('[')
+         && let Some(closing_idx) = trimmed_subject.find(']')
