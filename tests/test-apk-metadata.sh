@@ -88,21 +88,27 @@ if command -v apksigner >/dev/null 2>&1; then
     CERTS="$(apksigner verify --print-certs "$TARGET_APK")"
     DIGEST="$(echo "$CERTS" | grep -o "Signer #1 certificate SHA-256 digest: [0-9a-fA-F]*" | cut -d' ' -f6 | tr '[:upper:]' '[:lower:]')"
     # Dois assinantes legítimos, e nenhum outro:
-    # - a chave canônica in.twolp (APK assinado em casa ou já entregue);
-    # - a assinatura descartável do pipeline (CN=Android Debug da
-    #   imagem hermética gost-ci-android): desde o #253 a keystore
-    #   real não sai de casa e o build entrega o APK com a descartável;
-    #   quem re-assina com a chave da fábrica é o Kombinat, na entrega
-    #   (kombinat#75). Exigir a canônica aqui condenava o deploy-apk
-    #   a falhar pra sempre depois do Gradle — o resíduo apareceu no
-    #   primeiro run que compilou o Kotlin de verdade (#256).
+    # - a chave canônica in.twolp (APK assinado em casa ou já
+    #   entregue), identificada pelo digest;
+    # - a assinatura descartável do pipeline (a do assembleDebug):
+    #   desde o #253 a keystore real não sai de casa e o build
+    #   entrega o APK com a descartável; quem re-assina com a chave
+    #   da fábrica é o Kombinat, na entrega (kombinat#75). A
+    #   descartável se identifica pelo DN (CN=Android Debug), NÃO
+    #   pelo digest: a debug.keystore nasce efêmera em cada runner
+    #   e o digest muda a cada run (provado no #256: 666f5f1d… num
+    #   run, 60721e2d… no seguinte). Exigir a canônica aqui
+    #   condenava o deploy-apk a falhar pra sempre depois do
+    #   Gradle — o resíduo apareceu no primeiro run que compilou
+    #   o Kotlin de verdade (#256).
     CANONICAL_DIGEST="7beec8b0a6c7946b04d538543d495a8210ad6cfc1859f42e7180bcfbd38fe582"
-    PIPELINE_DEBUG_DIGEST="666f5f1d59690c22d7d615b92432456c838c7486c1116d5ce83a8031f44a6ac0"
+    SIGNER_DN="$(echo "$CERTS" | grep -o "Signer #1 certificate DN: .*" | cut -d' ' -f5-)"
 
     echo "   Signer Digest: $DIGEST"
+    echo "   Signer DN:     $SIGNER_DN"
     if [ "$DIGEST" = "$CANONICAL_DIGEST" ]; then
         echo "✅ Assinatura canônica in.twolp validada com sucesso!"
-    elif [ "$DIGEST" = "$PIPELINE_DEBUG_DIGEST" ]; then
+    elif echo "$SIGNER_DN" | grep -q "CN=Android Debug"; then
         echo "✅ Assinatura descartável do pipeline validada (a final é do Kombinat na entrega, #253)!"
     else
         echo "ERRO: Certificado de assinatura divergente (nem a canônica in.twolp, nem a descartável do pipeline)"

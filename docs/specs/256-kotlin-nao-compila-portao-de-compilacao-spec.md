@@ -102,9 +102,12 @@ Nenhum run pós-#253 tinha chegado ao fim do empacotamento (o do
 #253 pulou o deploy-apk na branch; o da main morreu no Kotlin),
 então a contradição ficou invisível. Correção neste ticket, no
 desenho do #253: o teste aceita exatamente dois assinantes — a
-canônica ou a descartável do pipeline — e rejeita qualquer outro
-(fail-fast preservado). Sem isso, o aceite deste ticket
-(`deploy-apk` verde na main) é impossível por construção.
+canônica (pelo digest) ou a descartável do pipeline (pelo DN
+`CN=Android Debug`; o digest da debug.keystore é efêmero por
+runner e muda a cada run — 666f5f1d… e 60721e2d… em runs
+consecutivos) — e rejeita qualquer outro (fail-fast preservado).
+Sem isso, o aceite deste ticket (`deploy-apk` verde na main) é
+impossível por construção.
 
 ## O que não muda
 
