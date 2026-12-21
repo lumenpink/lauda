@@ -116,7 +116,10 @@ fn job_test_contem_os_checks() {
         "audit_cd_workflow",
         "test-apk-metadata",
     ] {
-        assert!(workflow.contains(comando), "workflow sem o check: {comando}");
+        assert!(
+            workflow.contains(comando),
+            "workflow sem o check: {comando}"
+        );
     }
 }
 
