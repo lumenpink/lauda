@@ -168,19 +168,54 @@ fn workflow_nao_junta_no_proxy_e_no_proxy_maiusculo() {
 }
 
 #[test]
-fn version_bump_aponta_pra_forja_e_nao_pro_github() {
+fn version_bump_vem_das_variaveis_e_fecha_o_laco_no_github() {
+    // #258: o laço do bump não depende mais do auto-merge nativo
+    // da forja (merge_when_checks_succeed não lê os checks do
+    // GitHub: disparou 3h atrasado pro #255 e devolveu 405 pro
+    // #259). O job lê o veredito no GitHub e mergeia pela API.
+    // E as coordenadas da forja vêm de variáveis do repo
+    // (desacoplamento, #251): sem elas o job pula como verde.
     let workflow = workflow();
+    let job = secao_do_job(&workflow, "version-bump");
     assert!(
-        workflow.contains("https://gambi.2lp.in/api/v1"),
-        "version-bump deve falar com a API da forja pelo endereço constante"
+        job.contains("vars.FORGE_URL"),
+        "version-bump deve ler o endereço da forja de vars.FORGE_URL"
     );
     assert!(
-        workflow.contains("/repos/lumen/lauda"),
-        "version-bump deve mirar o repo da forja (lumen/lauda), não o espelho"
+        job.contains("vars.FORGE_REPO"),
+        "version-bump deve ler o repo da forja de vars.FORGE_REPO"
     );
     assert!(
-        workflow.contains("remote add forge"),
+        job.contains("github.token"),
+        "o poll do veredito usa o token do próprio GitHub (github.token)"
+    );
+    assert!(
+        job.contains("github.repository"),
+        "o poll do veredito mira o repo do contexto (github.repository)"
+    );
+    assert!(
+        job.contains("actions/runs"),
+        "o laço consulta os runs do workflow no GitHub (actions/runs)"
+    );
+    assert!(
+        job.contains("head_sha"),
+        "o veredito é o do head exato da branch de bump (head_sha)"
+    );
+    assert!(
+        job.contains("remote add forge"),
         "version-bump deve empurrar a branch de bump pra forja por remote próprio"
+    );
+    assert!(
+        !workflow.contains("merge_when_checks_succeed"),
+        "o workflow não pode depender do auto-merge nativo da forja (#258)"
+    );
+    assert!(
+        !job.contains("https://gambi.2lp.in/api/v1"),
+        "o endereço da API da forja não é mais constante no job (#258/#251)"
+    );
+    assert!(
+        !job.contains("/repos/lumen/lauda"),
+        "o caminho do repo da forja não é mais constante no job (#258/#251)"
     );
 }
 

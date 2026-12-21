@@ -44,15 +44,22 @@ Jobs:
   `.kt` com referência não resolvida mergeia verde e só quebra
   no deploy da main.
 - `version-bump` — devolve o `VERSION` calculado pelo cccp à main
-  pela rota do PR curto com auto-merge na forja (gost#85, ticket
-  #233). O ator é este job, rodando no GitHub; os endereços da forja
-  são constantes no job (`https://gambi.2lp.in/api/v1`,
-  `/repos/lumen/lauda`), porque no GitHub `github.server_url` e
-  `github.repository` apontam pro GitHub, não pra Gambi. A branch de
-  bump é empurrada pra forja por um remote `forge` autenticado com a
-  credencial sondada. Sem credencial válida da forja, o job morre
-  ruidoso na sonda (ERR_BUMP_PUSH) e nada se publica sem bump
-  (gost#87).
+  pela rota do PR curto (gost#85, ticket #233). O ator é este job,
+  rodando no GitHub. Desde o #258 o laço se fecha no próprio job:
+  ele abre o PR de bump, lê o veredito do run deste workflow no
+  GitHub pro head exato da branch e, verde, mergeia ele mesmo
+  pela API da forja — o auto-merge nativo da forja não lê os
+  checks do GitHub (o #255 mergeou 3h atrasado num evento alheio,
+  com conteúdo defasado; o agendamento do #259 devolveu 405).
+  As coordenadas da forja vêm de variáveis do repo
+  (`vars.FORGE_URL`, `vars.FORGE_REPO`), porque no GitHub
+  `github.server_url` e `github.repository` apontam pro GitHub,
+  não pra Gambi; **sem as variáveis, o job pula como verde**
+  (desacoplamento, #251). A branch de bump é empurrada pra forja
+  por um remote `forge` autenticado com a credencial sondada.
+  Com as variáveis setadas e sem credencial válida da forja, o
+  job morre ruidoso na sonda (ERR_BUMP_PUSH) e nada se publica
+  sem bump (gost#87).
 - `deploy-web` — build Dioxus WebAssembly e o artefato
   `lauda-site-bundle`.
 - `deploy-apk` — build do APK Android e o artefato `lauda-apks`.
