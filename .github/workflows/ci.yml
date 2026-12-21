@@ -77,6 +77,33 @@ jobs:
             echo "Aviso: site/lauda.apk não presente no checkout inicial (verificação postergada para deploy-apk)"
           fi
 
+  # Portão de compilação Android (ticket #256): até aqui nenhum
+  # passo do portão de PR compilava o Kotlin — os testes do #238
+  # eram estruturais e um .kt com referência não resolvida mergeou
+  # verde, quebrando só no deploy-apk da main. Este job roda em
+  # qualquer branch (sem trava de ref: é portão, não deploy), na
+  # mesma imagem hermética do deploy-apk, e empacota pelo mesmo
+  # caminho (package-all.sh --apk → publish-nightly → Gradle
+  # assembleDebug, que inclui :app:compileDebugKotlin).
+  android-compile:
+    name: "Android Compile (Kotlin/Gradle)"
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/lumenpink/gost-ci-android:latest
+    steps:
+      - name: "Checkout repository"
+        uses: actions/checkout@v4
+
+      - name: "Registrar workspace como safe.directory"
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: "Sync Version Manifests"
+        run: ./scripts/sync-version-manifests.sh
+
+      - name: "Package Android APK (compila o Kotlin)"
+        run: ./scripts/package-all.sh --apk
+
   version-bump:
     name: "Version Bump pós-merge (cccp)"
     if: github.server_url == 'https://github.com' && github.event_name == 'push' && github.ref == 'refs/heads/main'

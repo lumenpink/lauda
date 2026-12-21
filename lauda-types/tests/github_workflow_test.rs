@@ -2,8 +2,9 @@
 //! `docs/dev/ci-e-espelho-github.md`.
 //!
 //! Desde a migração completa, o workflow único e canônico é o
-//! `.github/workflows/ci.yml`: os seis jobs (checks, bump e os quatro
-//! de publicação/deploy) rodam no GitHub Actions, e não existe
+//! `.github/workflows/ci.yml`: os sete jobs (checks, o portão de
+//! compilação Android do #256, bump e os quatro de publicação/deploy)
+//! rodam no GitHub Actions, e não existe
 //! `.forgejo/workflows/` — nenhum workflow roda no runner local.
 //! Este teste trava esse desenho: arquivo único com todos os jobs,
 //! guarda de `server_url` em todos, imagens herméticas do GHCR, e a
@@ -38,10 +39,11 @@ fn forgejo_workflows_foi_removido() {
 }
 
 #[test]
-fn workflow_unico_tem_os_seis_jobs() {
+fn workflow_unico_tem_os_sete_jobs() {
     let workflow = workflow();
     for job in [
         "  test:",
+        "  android-compile:",
         "  version-bump:",
         "  deploy-web:",
         "  deploy-banca:",
@@ -81,8 +83,8 @@ fn todos_os_jobs_tem_guarda_de_server_url() {
         .matches("if: github.server_url == 'https://github.com'")
         .count();
     assert!(
-        guardas >= 6,
-        "cada um dos seis jobs precisa da guarda de server_url (encontradas: {guardas})"
+        guardas >= 7,
+        "cada um dos sete jobs precisa da guarda de server_url (encontradas: {guardas})"
     );
 }
 

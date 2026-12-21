@@ -36,6 +36,13 @@ Jobs:
   `cargo fmt --check`, `cargo clippy --workspace -- -D warnings`,
   `cargo test --workspace`, auditoria do workflow de CD
   (`tests/audit_cd_workflow.sh`) e metadados de APK.
+- `android-compile` — o portão de compilação Android (ticket
+  #256): roda em qualquer branch e em `pull_request`, na imagem
+  `gost-ci-android`, e empacota pelo mesmo caminho do
+  `deploy-apk` (`package-all.sh --apk` → Gradle `assembleDebug`).
+  Existe porque teste estrutural não compila Kotlin: sem ele, um
+  `.kt` com referência não resolvida mergeia verde e só quebra
+  no deploy da main.
 - `version-bump` — devolve o `VERSION` calculado pelo cccp à main
   pela rota do PR curto com auto-merge na forja (gost#85, ticket
   #233). O ator é este job, rodando no GitHub; os endereços da forja
