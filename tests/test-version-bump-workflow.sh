@@ -5,11 +5,14 @@
 # O job version-bump é quem devolve o VERSION calculado pelo cccp à main
 # depois do merge pela forja. Este teste trava o contrato dele no
 # workflow: gatilho, imagem com cccp, histórico completo, [skip ci],
-# guarda anti-laço e a rota do PR curto com auto-merge (gost#85): a
-# protection da main recusa push direto (run 3757), então o bump nasce
-# na branch chore/version-bump-<NNN>, vira PR e a forja mergeia quando
-# os checks ficam verdes no head exato. As verificações são feitas
-# sobre a seção do job, não sobre o arquivo inteiro.
+# guarda anti-laço e a rota do PR curto (gost#85): a protection da main
+# recusa push direto (run 3757), então o bump nasce na branch
+# chore/version-bump-<NNN> e vira PR. Desde o #258 o laço se fecha no
+# próprio job: ele lê o veredito do run no GitHub pro head exato e
+# mergeia pela API da forja (o auto-merge nativo não lê os checks do
+# GitHub), e as coordenadas da forja vêm de variáveis do repo (#251).
+# As verificações são feitas sobre a seção do job, não sobre o
+# arquivo inteiro.
 # ==============================================================================
 set -uo pipefail
 
@@ -61,10 +64,24 @@ need "guarda anti-laço olha a mensagem do HEAD" "head_commit"
 need "identidade do bot de versão" "Lauda Version Bot"
 need "branch curta do bump (gost#85)" "chore/version-bump-"
 need "abre PR pela API da forja" "/pulls"
-need "auto-merge quando os checks passam" "merge_when_checks_succeed"
+need "laço lê o veredito dos runs no GitHub" "actions/runs"
+need "veredito preso ao head exato da branch" "head_sha"
+need "endereço da forja por variável do repo" "vars.FORGE_URL"
+need "repo da forja por variável do repo" "vars.FORGE_REPO"
 need "merge preso ao head exato" "head_commit_id"
 need "branch do bump apagada após o merge" "delete_branch_after_merge"
 need "credencial da esteira pra API" "GAMBI_2LP_IN_TOKEN"
+
+# O auto-merge nativo da forja não lê os checks do GitHub (#258) e os
+# endereços da forja não são mais constantes no job (#251)
+for proibido in "merge_when_checks_succeed" "https://gambi.2lp.in/api/v1" "/repos/lumen/lauda"; do
+    if echo "$JOB_SECTION" | grep -qF -- "$proibido"; then
+        echo "  [FAIL] job version-bump contém trecho proibido: $proibido"
+        FAILED=1
+    else
+        echo "  [PASS] job version-bump sem o trecho proibido: $proibido"
+    fi
+done
 
 # Push direto na main é o desenho recusado pela protection (run 3757)
 if echo "$JOB_SECTION" | grep -qF "git push origin main"; then
@@ -95,4 +112,4 @@ if [ "$FAILED" -ne 0 ]; then
     echo "❌ [RED] Auditoria do job version-bump reprovada."
     exit 1
 fi
-echo "✔ [GREEN] Job version-bump conforme o contrato do #233."
+echo "✔ [GREEN] Job version-bump conforme o contrato do #233/#258."

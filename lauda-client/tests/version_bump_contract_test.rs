@@ -4,12 +4,16 @@
 //! 1. O workflow único (`.github/workflows/ci.yml`, desde a migração
 //!    do ticket #240) tem o job `version-bump` com o contrato
 //!    completo (gatilho, imagem com cccp, histórico, [skip ci]) e a
-//!    entrega pela rota do PR curto com auto-merge (gost#85): a
-//!    protection da main recusa push direto, então o commit de bump
-//!    nasce na branch `chore/version-bump-<NNN>`, vira PR e é mergeado
-//!    pela forja quando os checks ficam verdes no head exato. O job
-//!    roda no GitHub, mas a forja continua sendo o destino: API e
-//!    push miram a Gambi por endereços constantes.
+//!    entrega pela rota do PR curto (gost#85): a protection da main
+//!    recusa push direto, então o commit de bump nasce na branch
+//!    `chore/version-bump-<NNN>` e vira PR. Desde o #258 o laço se
+//!    fecha no próprio job: ele lê o veredito do run no GitHub pro
+//!    head exato e mergeia pela API da forja (o auto-merge nativo,
+//!    `merge_when_checks_succeed`, não lê os checks do GitHub —
+//!    disparou 3h atrasado pro #255 e devolveu 405 pro #259). As
+//!    coordenadas da forja vêm de variáveis do repo
+//!    (`vars.FORGE_URL`/`vars.FORGE_REPO`); sem elas o job pula
+//!    como verde (desacoplamento, #251).
 //! 2. `scripts/version-code.sh` deriva o versionCode Android da versão
 //!    calculada pelo cccp de forma monotônica e acima de todos os
 //!    códigos já publicados.
@@ -76,20 +80,35 @@ fn workflow_tem_job_version_bump_com_contrato_completo() {
         // Rota do PR curto com auto-merge (gost#85, adendo 2026-12-19):
         "chore/version-bump-",
         "/pulls",
-        "merge_when_checks_succeed",
         "head_commit_id",
         "delete_branch_after_merge",
         "GAMBI_2LP_IN_TOKEN",
-        // Desde o #240 o job roda no GitHub e mira a forja por
-        // endereços constantes (github.server_url/repository seriam
-        // os do GitHub):
-        "https://gambi.2lp.in/api/v1",
-        "/repos/lumen/lauda",
         "remote add forge",
+        // Desde o #258 o laço se fecha no próprio job (poll do
+        // veredito no GitHub + merge pela API) e as coordenadas
+        // da forja vêm de variáveis do repo (#251):
+        "vars.FORGE_URL",
+        "vars.FORGE_REPO",
+        "github.token",
+        "github.repository",
+        "actions/runs",
+        "head_sha",
     ] {
         assert!(
             job.contains(needle),
             "job version-bump sem o trecho obrigatório: {needle}"
+        );
+    }
+    for proibido in [
+        // O auto-merge nativo da forja não lê os checks do GitHub
+        // (#258) e os endereços da forja não são constantes (#251):
+        "merge_when_checks_succeed",
+        "https://gambi.2lp.in/api/v1",
+        "/repos/lumen/lauda",
+    ] {
+        assert!(
+            !job.contains(proibido),
+            "job version-bump não pode conter o trecho proibido: {proibido}"
         );
     }
     for forbidden in ["cargo install", "apt-get install", "rustup"] {
