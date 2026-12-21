@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORKFLOW="${ROOT_DIR}/.forgejo/workflows/ci.yml"
+WORKFLOW="${ROOT_DIR}/.github/workflows/ci.yml"
 PUBLISH_SCRIPT="${ROOT_DIR}/scripts/publish-nightly.sh"
 PACKAGE_SCRIPT="${ROOT_DIR}/scripts/package-all.sh"
 

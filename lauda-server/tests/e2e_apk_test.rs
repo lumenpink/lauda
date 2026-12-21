@@ -509,13 +509,13 @@ fn test_ci_multi_target_pipeline_manifests_and_scripts() {
 fn test_gost10_ci_workflow_unification_and_strict_needs_test() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let repo_root = manifest_dir.parent().unwrap();
-    let workflows_dir = repo_root.join(".forgejo/workflows");
+    let workflows_dir = repo_root.join(".github/workflows");
 
-    // 1. Arquivo canônico ci.yml deve existir
+    // 1. Arquivo canônico ci.yml deve existir (no GitHub, desde o #240)
     let ci_yml = workflows_dir.join("ci.yml");
     assert!(
         ci_yml.exists(),
-        ".forgejo/workflows/ci.yml deve existir como pipeline canônico"
+        ".github/workflows/ci.yml deve existir como pipeline canônico"
     );
 
     // 2. Arquivos concorrentes obsoletos não devem existir
@@ -526,6 +526,12 @@ fn test_gost10_ci_workflow_unification_and_strict_needs_test() {
     assert!(
         !workflows_dir.join("deploy.yml").exists(),
         "deploy.yml obsoleto deve ser removido para evitar concorrência descontrolada"
+    );
+
+    // 2.1 Nenhum workflow na forja: a CI roda só no GitHub (#240)
+    assert!(
+        !repo_root.join(".forgejo/workflows").exists(),
+        ".forgejo/workflows não deve existir: nenhum workflow roda no runner local (#240)"
     );
 
     // 3. Inspeção estrutural do ci.yml
@@ -552,7 +558,7 @@ fn test_gost10_ci_workflow_unification_and_strict_needs_test() {
 fn test_ci_workflow_has_deploy_apk_job_with_strict_contract() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let repo_root = manifest_dir.parent().unwrap();
-    let ci_yml = repo_root.join(".forgejo/workflows/ci.yml");
+    let ci_yml = repo_root.join(".github/workflows/ci.yml");
     let content = std::fs::read_to_string(&ci_yml).expect("Leitura de ci.yml");
 
     // Deve conter job 'deploy-apk'
@@ -585,7 +591,7 @@ fn test_ci_workflow_has_deploy_apk_job_with_strict_contract() {
 fn test_ci_workflow_avoids_unreachable_container_and_has_stable_hermetic_test_pipeline() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let repo_root = manifest_dir.parent().unwrap();
-    let ci_yml = repo_root.join(".forgejo/workflows/ci.yml");
+    let ci_yml = repo_root.join(".github/workflows/ci.yml");
     let content = std::fs::read_to_string(&ci_yml).expect("Leitura de ci.yml");
 
     // 1. Não deve referenciar a imagem fantasma que falha no Codeberg
@@ -630,39 +636,33 @@ fn test_ci_workflow_avoids_unreachable_container_and_has_stable_hermetic_test_pi
 fn test_ci_workflow_declares_hermetic_no_proxy_environment() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let repo_root = manifest_dir.parent().unwrap();
-    let ci_yml = repo_root.join(".forgejo/workflows/ci.yml");
+    let ci_yml = repo_root.join(".github/workflows/ci.yml");
     let content = std::fs::read_to_string(&ci_yml).expect("Leitura de ci.yml");
 
-    let test_job_block = content
-        .split("test:")
-        .nth(1)
-        .expect("bloco test")
-        .split("\n  deploy-")
-        .next()
-        .unwrap();
-
+    // Desde o #240 o workflow roda no GitHub: o env é do arquivo
+    // inteiro e só pode ter o no_proxy minúsculo — o compilador de
+    // workflows do GitHub rejeita o arquivo se a variante maiúscula
+    // dividir o mapa.
     assert!(
-        test_job_block.contains("no_proxy: \"localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in\"")
-            || test_job_block.contains("no_proxy: localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in"),
-        "Job test no ci.yml deve declarar no_proxy com loopback e domínios locais"
+        content.contains("no_proxy: \"localhost,127.0.0.1,gambi.2lp.in\"")
+            || content.contains("no_proxy: localhost,127.0.0.1,gambi.2lp.in"),
+        "ci.yml deve declarar no_proxy com loopback e o domínio da Gambi"
     );
     assert!(
-        test_job_block.contains("NO_PROXY: \"localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in\"")
-            || test_job_block.contains("NO_PROXY: localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in"),
-        "Job test no ci.yml deve declarar NO_PROXY com loopback e domínios locais"
+        !content.contains("NO_PROXY"),
+        "ci.yml não deve conter a variante maiúscula do proxy (o GitHub rejeitaria o workflow)"
     );
 
-    // MUTAÇÃO: Garantir que a omissão de 127.0.0.1 ou dos domínios em um bloco mutado gera rejeição
-    let mutated_block = test_job_block.replace("127.0.0.1", "");
+    // MUTAÇÃO: Garantir que a omissão de 127.0.0.1 do env mutado gera rejeição
+    let mutated = content.replace("127.0.0.1", "");
     assert!(
-        !mutated_block.contains("127.0.0.1"),
+        !mutated.contains("127.0.0.1"),
         "Mutante deve simular a remoção de 127.0.0.1"
     );
-    let is_valid = mutated_block
-        .contains("no_proxy: \"localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in\"")
-        || mutated_block.contains("no_proxy: localhost,127.0.0.1,gambi.2lp.in,crates.2lp.in");
+    let is_valid = mutated.contains("no_proxy: \"localhost,127.0.0.1,gambi.2lp.in\"")
+        || mutated.contains("no_proxy: localhost,127.0.0.1,gambi.2lp.in");
     assert!(
         !is_valid,
-        "Bloco mutado sem 127.0.0.1 deve falhar na validação estrita"
+        "Conteúdo mutado sem 127.0.0.1 deve falhar na validação estrita"
     );
 }

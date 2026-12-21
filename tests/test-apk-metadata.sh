@@ -105,17 +105,17 @@ fi
 echo "✅ Teste de mutação validado com sucesso!"
 
 echo "-> Validando publicação do APK nos Generic Packages para consumo pelo Kombinat..."
-CI_WORKFLOW="$REPO_ROOT/.forgejo/workflows/ci.yml"
+CI_WORKFLOW="$REPO_ROOT/.github/workflows/ci.yml"
 if [ ! -f "$CI_WORKFLOW" ]; then
     echo "ERRO: $CI_WORKFLOW não encontrado."
     exit 1
 fi
 if ! grep -q "cccp package upload" "$CI_WORKFLOW"; then
-    echo "ERRO: .forgejo/workflows/ci.yml deve publicar o APK via cccp package upload."
+    echo "ERRO: .github/workflows/ci.yml deve publicar o APK via cccp package upload."
     exit 1
 fi
 if grep -q "Trigger Pratilera Store Update" "$CI_WORKFLOW"; then
-    echo "ERRO: .forgejo/workflows/ci.yml não deve conter step legado Trigger Pratilera Store Update."
+    echo "ERRO: .github/workflows/ci.yml não deve conter step legado Trigger Pratilera Store Update."
     exit 1
 fi
 echo "✅ Publicação de APK via Generic Packages validada com sucesso!"

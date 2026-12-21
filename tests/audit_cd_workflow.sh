@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORKFLOW="${ROOT_DIR}/.forgejo/workflows/ci.yml"
+WORKFLOW="${ROOT_DIR}/.github/workflows/ci.yml"
 DELIVERY="${ROOT_DIR}/.gost/delivery.toml"
 
 echo "=== [TEST] Auditoria de Delegacao de CD ao Kombinat (lauda) ==="

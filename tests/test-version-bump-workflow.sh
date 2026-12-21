@@ -14,7 +14,7 @@
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORKFLOW="$REPO_ROOT/.forgejo/workflows/ci.yml"
+WORKFLOW="$REPO_ROOT/.github/workflows/ci.yml"
 
 FAILED=0
 
