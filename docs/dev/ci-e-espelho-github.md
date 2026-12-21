@@ -49,10 +49,12 @@ Jobs:
 - `deploy-web` — build Dioxus WebAssembly e o artefato
   `lauda-site-bundle`.
 - `deploy-apk` — build do APK Android e o artefato `lauda-apks`.
-  Depende da keystore canônica `in_twolp_release` materializada em
-  `$HOME/.android` a partir dos secrets `LAUDA_KEYSTORE_B64` e
-  `LAUDA_KEYSTORE_PROPS_B64`; sem ela, o job **falha antes de
-  empacotar** (nunca publicar APK com assinatura de debug).
+  **Sem a keystore real** (correção do #253): a assinatura final
+  do APK é do Kombinat na entrega (Pratilera), que re-assina com a
+  chave da fábrica o APK sem assinatura ou com a descartável do
+  pipeline (`CN=Android Debug`, a saída do `assembleDebug`) —
+  kombinat#75. O job só empacota; a chave de release não sai de
+  casa e nenhum secret de keystore é lido pelo workflow.
 - `deploy-banca` — compila os binários multiarch e publica tudo
   (pacotes, APKs, site) via `cccp package upload` nos Generic
   Packages da Gambi, pra consumo do Kombinat.
@@ -67,8 +69,6 @@ valores nunca passam por ticket, log ou conversa:
 
 - `GAMBI_2LP_IN_TOKEN` — credencial da esteira pra API da forja,
   Generic Packages e registry de contêineres.
-- `LAUDA_KEYSTORE_B64`, `LAUDA_KEYSTORE_PROPS_B64` — a keystore de
-  release do Android e suas propriedades, em base64.
 
 Job que depende de segredo ausente falha ruidoso nomeando a
 credencial; nenhum degrada em silêncio.
