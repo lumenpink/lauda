@@ -183,19 +183,32 @@ fn version_bump_aponta_pra_forja_e_nao_pro_github() {
 }
 
 #[test]
-fn deploy_apk_tem_portao_da_keystore() {
+fn deploy_apk_nao_exige_keystore_real() {
+    // Correção do #253: a assinatura final do APK é do Kombinat na
+    // entrega (Pratilera); a keystore real não vai pro GitHub e o
+    // build entrega o APK com a assinatura descartável do pipeline
+    // (CN=Android Debug), que a delivery re-assina com a chave da
+    // fábrica (kombinat#75).
     let workflow = workflow();
     assert!(
-        workflow.contains("LAUDA_KEYSTORE_B64"),
-        "deploy-apk deve materializar a keystore do secret LAUDA_KEYSTORE_B64"
+        !workflow.contains("LAUDA_KEYSTORE_B64"),
+        "deploy-apk não deve ler o secret LAUDA_KEYSTORE_B64: a keystore real não vai pro GitHub (#253)"
     );
     assert!(
-        workflow.contains("LAUDA_KEYSTORE_PROPS_B64"),
-        "deploy-apk deve materializar as propriedades do secret LAUDA_KEYSTORE_PROPS_B64"
+        !workflow.contains("LAUDA_KEYSTORE_PROPS_B64"),
+        "deploy-apk não deve ler o secret LAUDA_KEYSTORE_PROPS_B64: a keystore real não vai pro GitHub (#253)"
     );
     assert!(
-        workflow.contains("in_twolp_release.keystore"),
-        "deploy-apk deve conferir a keystore canônica em $HOME/.android"
+        !workflow.contains("in_twolp_release.keystore"),
+        "deploy-apk não deve materializar a keystore canônica no runner do GitHub (#253)"
+    );
+    assert!(
+        workflow.contains("  deploy-apk:"),
+        "o job deploy-apk continua existindo no workflow único"
+    );
+    assert!(
+        workflow.contains("package-all.sh --apk"),
+        "deploy-apk deve seguir empacotando o APK via package-all.sh --apk"
     );
 }
 
