@@ -309,6 +309,52 @@ fn deploy_apk_nao_exige_keystore_real() {
 }
 
 #[test]
+fn dockerfile_do_servidor_sem_recurso_so_de_casa() {
+    // Correção do #261: o job deploy-server não andava no GitHub
+    // porque o Dockerfile do servidor puxava as duas bases do
+    // registro da Gambi (recurso só de casa) e injetava um
+    // source replacement do crates.io pro crates.2lp.in,
+    // registro descomissionado que só respondia pela tailnet
+    // (#217) — o cargo congelava no build da imagem. O
+    // Dockerfile passa a usar as bases alcançáveis de fora da
+    // fábrica e a fonte vigente do #217.
+    let dockerfile = ler("Dockerfile");
+    assert!(
+        !dockerfile.contains("crates.2lp.in"),
+        "Dockerfile não pode apontar pro crates.2lp.in, descomissionado e inalcançável fora da tailnet (#261)"
+    );
+    assert!(
+        !dockerfile.contains("sovereign-crates"),
+        "Dockerfile não pode declarar o registro sovereign-crates, descomissionado (#261)"
+    );
+    assert!(
+        !dockerfile.contains("replace-with"),
+        "source replacement do crates.io foi aposentado no #217 e não volta pelo Dockerfile (#261)"
+    );
+    for linha in dockerfile.lines() {
+        let linha = linha.trim();
+        if linha.starts_with("FROM ") {
+            assert!(
+                !linha.contains("gambi.2lp.in"),
+                "nenhuma base do Dockerfile pode vir do registro só de casa: {linha} (#261)"
+            );
+        }
+    }
+    assert!(
+        dockerfile.contains("FROM ghcr.io/lumenpink/gost-ci-cross"),
+        "builder deve ser a gêmea GHCR da base hermética, como as demais imagens da esteira (#261)"
+    );
+    assert!(
+        dockerfile.contains("FROM debian:bookworm-slim"),
+        "estágio de execução deve ser o debian:bookworm-slim público, a imagem que o mirror-debian espelhava (#261)"
+    );
+    assert!(
+        dockerfile.contains("sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"),
+        "o build deve declarar o registro gambi vigente (#217) pra crate urupema, sem replacement (#261)"
+    );
+}
+
+#[test]
 fn fonte_de_crates_sem_registro_soberano() {
     let config = ler(".cargo/config.toml");
     assert!(
