@@ -88,6 +88,24 @@ Novo job dedicado **`android-compile`** no
   (qualificador do `ACCESS_OWNER`) como defesa em profundidade,
   mas o portão é a compilação.
 
+## Resíduo do #253 que o portão expôs (no caminho do aceite)
+
+Com o Kotlin compilando (run 50836928250, `:app:compileDebugKotlin`
+verde, APK de 16M gerado), o `package-all.sh --apk` avançou até o
+passo final e caiu em outra contradição latente: o
+`tests/test-apk-metadata.sh` ainda exigia o digest da **chave
+canônica** (`7beec8b0…`) no APK do pipeline — mas o #253 tirou a
+keystore real do pipeline de propósito: o build entrega a
+assinatura descartável (CN=Android Debug, digest `666f5f1d…` na
+imagem hermética) e quem re-assina é o Kombinat na entrega.
+Nenhum run pós-#253 tinha chegado ao fim do empacotamento (o do
+#253 pulou o deploy-apk na branch; o da main morreu no Kotlin),
+então a contradição ficou invisível. Correção neste ticket, no
+desenho do #253: o teste aceita exatamente dois assinantes — a
+canônica ou a descartável do pipeline — e rejeita qualquer outro
+(fail-fast preservado). Sem isso, o aceite deste ticket
+(`deploy-apk` verde na main) é impossível por construção.
+
 ## O que não muda
 
 - Comportamento dos adaptadores do #238: nenhum — só referências
