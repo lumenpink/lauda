@@ -74,8 +74,9 @@ check "calendário usa a peça de sessão compartilhada" grep -q "LaudaSyncSuppo
 # Defesa em profundidade do #256: o portão de verdade é a compilação
 # Gradle (job android-compile), mas o qualificador errado que quebrou
 # o build fica travado aqui também.
-check "calendário usa CalendarAccessLevels.ACCESS_OWNER" grep -q "CalendarAccessLevels.ACCESS_OWNER" "$CALENDAR_KT"
-check_absent "qualificador errado Calendars.ACCESS_OWNER fora" grep -q "Calendars.ACCESS_OWNER" "$CALENDAR_KT"
+check "calendário usa Calendars.CAL_ACCESS_OWNER (herdado de CalendarColumns)" grep -q "Calendars.CAL_ACCESS_OWNER" "$CALENDAR_KT"
+check_absent "nome inexistente ACCESS_OWNER (sem o prefixo CAL_) fora" grep -q "\.ACCESS_OWNER" "$CALENDAR_KT"
+check_absent "classe inexistente CalendarAccessLevels fora" grep -q "CalendarAccessLevels" "$CALENDAR_KT"
 
 # --- 4. Erros visíveis no SyncResult ---------------------------------------------
 check "contatos contam erro de IO no SyncResult" grep -q "numIoExceptions" "$CONTACTS_KT"

@@ -139,7 +139,7 @@ object LaudaCalendarSync {
             put(CalendarContract.Calendars.ACCOUNT_NAME, account.name)
             put(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, CALENDAR_DISPLAY_NAME)
             put(CalendarContract.Calendars.CALENDAR_COLOR, 0xFF3366CC.toInt())
-            put(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, CalendarContract.CalendarAccessLevels.ACCESS_OWNER)
+            put(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, CalendarContract.Calendars.CAL_ACCESS_OWNER)
             put(CalendarContract.Calendars.OWNER_ACCOUNT, account.name)
             put(CalendarContract.Calendars.SYNC_EVENTS, 1)
             put(CalendarContract.Calendars.VISIBLE, 1)

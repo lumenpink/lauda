@@ -8,8 +8,14 @@ Gradle e falhou em `:app:compileDebugKotlin` com 3 erros em
 `lauda-client/android/LaudaCalendarSync.kt` (código do #238):
 
 - `LaudaCalendarSync.kt:142` — `CalendarContract.Calendars.ACCESS_OWNER`:
-  a constante mora em `CalendarContract.CalendarAccessLevels`; o
-  qualificador está errado.
+  o nome `ACCESS_OWNER` não existe. **Correção de diagnóstico
+  (provada pelo portão novo, run 50834128265):** o palpite inicial
+  deste ticket (`CalendarAccessLevels`) também não existe — não há
+  essa classe na API. As constantes de acesso são `CAL_ACCESS_*`,
+  definidas na interface `CalendarContract.CalendarColumns`
+  (referência oficial da API Android) e herdadas por `Calendars`;
+  a certa é `CalendarContract.Calendars.CAL_ACCESS_OWNER` (700,
+  acesso total ao calendário).
 - `LaudaCalendarSync.kt:240` e `:259` — `context` fora de escopo:
   os dois usos estão em `pushLocalChanges(...)`, cuja assinatura
   recebe `resolver`, `account`, `calendarId`, `serverUrl`, `token`
@@ -35,7 +41,8 @@ copiados pro projeto Android gerado pelo `publish-nightly.sh` —
 a fonte é este arquivo, como nos ciclos #225/#238):
 
 1. `CalendarContract.Calendars.ACCESS_OWNER` →
-   `CalendarContract.CalendarAccessLevels.ACCESS_OWNER`.
+   `CalendarContract.Calendars.CAL_ACCESS_OWNER` (constante
+   herdada de `CalendarContract.CalendarColumns`).
 2. `pushLocalChanges` ganha o parâmetro `context: Context`
    (primeiro parâmetro, no padrão das demais funções do arquivo)
    e a chamada em `reconcile` passa o seu `context`. Os dois usos
