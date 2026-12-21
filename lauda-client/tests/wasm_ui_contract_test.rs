@@ -25,7 +25,7 @@ fn test_ci_workflow_has_dx_offline_flag() {
     let ci_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
-        .join(".forgejo/workflows/ci.yml");
+        .join(".github/workflows/ci.yml");
 
     let content = std::fs::read_to_string(ci_path).expect("ci.yml deve existir");
     let dx_line = content

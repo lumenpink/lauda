@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORKFLOW="$ROOT_DIR/.forgejo/workflows/ci.yml"
+WORKFLOW="$ROOT_DIR/.github/workflows/ci.yml"
 
 if ! grep -q 'RAW_VER%%+\*' "$WORKFLOW"; then
     echo "FALHA: ci.yml ainda reutiliza VERSION -dev.* sem atualizar DATE_TAG/COMMIT_HASH."

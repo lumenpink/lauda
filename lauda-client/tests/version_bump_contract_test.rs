@@ -1,12 +1,15 @@
 //! Contrato do bump de versão na esteira (Ticket #233).
 //!
 //! Trava em teste o conserto da fonte única de versão:
-//! 1. O workflow da casa tem o job `version-bump` com o contrato
+//! 1. O workflow único (`.github/workflows/ci.yml`, desde a migração
+//!    do ticket #240) tem o job `version-bump` com o contrato
 //!    completo (gatilho, imagem com cccp, histórico, [skip ci]) e a
 //!    entrega pela rota do PR curto com auto-merge (gost#85): a
 //!    protection da main recusa push direto, então o commit de bump
 //!    nasce na branch `chore/version-bump-<NNN>`, vira PR e é mergeado
-//!    pela forja quando os checks ficam verdes no head exato.
+//!    pela forja quando os checks ficam verdes no head exato. O job
+//!    roda no GitHub, mas a forja continua sendo o destino: API e
+//!    push miram a Gambi por endereços constantes.
 //! 2. `scripts/version-code.sh` deriva o versionCode Android da versão
 //!    calculada pelo cccp de forma monotônica e acima de todos os
 //!    códigos já publicados.
@@ -22,7 +25,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn workflow_text() -> String {
-    let path = repo_root().join(".forgejo/workflows/ci.yml");
+    let path = repo_root().join(".github/workflows/ci.yml");
     std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("workflow ilegível em {}: {e}", path.display()))
 }
@@ -57,7 +60,7 @@ fn workflow_tem_job_version_bump_com_contrato_completo() {
     let job = version_bump_section(&workflow);
     assert!(
         !job.is_empty(),
-        "job version-bump ausente em .forgejo/workflows/ci.yml"
+        "job version-bump ausente em .github/workflows/ci.yml"
     );
     for needle in [
         "needs: [test]",
@@ -77,6 +80,12 @@ fn workflow_tem_job_version_bump_com_contrato_completo() {
         "head_commit_id",
         "delete_branch_after_merge",
         "GAMBI_2LP_IN_TOKEN",
+        // Desde o #240 o job roda no GitHub e mira a forja por
+        // endereços constantes (github.server_url/repository seriam
+        // os do GitHub):
+        "https://gambi.2lp.in/api/v1",
+        "/repos/lumen/lauda",
+        "remote add forge",
     ] {
         assert!(
             job.contains(needle),

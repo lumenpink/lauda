@@ -1,13 +1,14 @@
-//! Contrato do espelho de checks no GitHub (ticket #217, onda 2 da CI
-//! externa) — ver `docs/dev/ci-e-espelho-github.md`.
+//! Contrato da CI no GitHub (ticket #240) — ver
+//! `docs/dev/ci-e-espelho-github.md`.
 //!
-//! Trava a equivalência entre o workflow canônico
-//! (`.forgejo/workflows/ci.yml`) e o espelho
-//! (`.github/workflows/ci.yml`): o espelho contém só os checks do job
-//! `test`, nas imagens herméticas vindas do GHCR, com a guarda de
-//! `server_url`, sem segredos e sem nenhum passo de publicação. Trava
-//! também a troca da fonte de crates: nada de `crates.2lp.in` no
-//! `.cargo/config.toml` (o registro soberano só responde pela tailnet).
+//! Desde a migração completa, o workflow único e canônico é o
+//! `.github/workflows/ci.yml`: os seis jobs (checks, bump e os quatro
+//! de publicação/deploy) rodam no GitHub Actions, e não existe
+//! `.forgejo/workflows/` — nenhum workflow roda no runner local.
+//! Este teste trava esse desenho: arquivo único com todos os jobs,
+//! guarda de `server_url` em todos, imagens herméticas do GHCR, e a
+//! troca da fonte de crates do #217 (nada de `crates.2lp.in` no
+//! `.cargo/config.toml`, que só respondia pela tailnet).
 
 use std::fs;
 use std::path::PathBuf;
@@ -24,82 +25,89 @@ fn ler(rel: &str) -> String {
     fs::read_to_string(&caminho).unwrap_or_else(|_| panic!("{} deve existir", caminho.display()))
 }
 
-fn canonico() -> String {
-    ler(".forgejo/workflows/ci.yml")
-}
-
-fn espelho() -> String {
+fn workflow() -> String {
     ler(".github/workflows/ci.yml")
 }
 
 #[test]
-fn espelho_usa_imagem_hermetica_do_ghcr() {
-    let espelho = espelho();
+fn forgejo_workflows_foi_removido() {
     assert!(
-        espelho.contains("ghcr.io/lumenpink/gost-ci-wasm:latest"),
-        "espelho deve usar a imagem gost-ci-wasm do GHCR"
-    );
-    assert!(
-        !espelho.contains("gambi.2lp.in/lumen/gost-ci"),
-        "espelho não deve apontar pro registro local da Gambi"
+        !raiz().join(".forgejo/workflows").exists(),
+        ".forgejo/workflows não deve existir: nenhum workflow roda no runner local (#240)"
     );
 }
 
 #[test]
-fn canonico_usa_imagens_hermeticas_do_ghcr() {
-    let canonico = canonico();
+fn workflow_unico_tem_os_seis_jobs() {
+    let workflow = workflow();
+    for job in [
+        "  test:",
+        "  version-bump:",
+        "  deploy-web:",
+        "  deploy-banca:",
+        "  deploy-apk:",
+        "  deploy-server:",
+    ] {
+        assert!(
+            workflow.contains(job),
+            "workflow único deve declarar o job: {job}"
+        );
+    }
+}
+
+#[test]
+fn workflow_usa_imagens_hermeticas_do_ghcr() {
+    let workflow = workflow();
     for imagem in [
         "ghcr.io/lumenpink/gost-ci-wasm:latest",
         "ghcr.io/lumenpink/gost-ci-cross:latest",
         "ghcr.io/lumenpink/gost-ci-android:latest",
     ] {
         assert!(
-            canonico.contains(imagem),
-            "workflow canônico deve ler a imagem do GHCR: {imagem}"
+            workflow.contains(imagem),
+            "workflow deve ler a imagem hermética do GHCR: {imagem}"
         );
     }
     assert!(
-        !canonico.contains("gambi.2lp.in/lumen/gost-ci"),
-        "workflow canônico não deve apontar pro registro local da Gambi"
+        !workflow.contains("gambi.2lp.in/lumen/gost-ci"),
+        "workflow não deve apontar pro registro local da Gambi"
     );
 }
 
 #[test]
-fn espelho_tem_guarda_de_server_url() {
+fn todos_os_jobs_tem_guarda_de_server_url() {
+    let workflow = workflow();
+    let guardas = workflow
+        .matches("if: github.server_url == 'https://github.com'")
+        .count();
     assert!(
-        espelho().contains("if: github.server_url == 'https://github.com'"),
-        "job do espelho precisa da guarda contra o fallback da Forgejo"
+        guardas >= 6,
+        "cada um dos seis jobs precisa da guarda de server_url (encontradas: {guardas})"
     );
 }
 
 #[test]
-fn espelho_registra_safe_directory_pro_git_do_conteiner() {
+fn gatilhos_cobrem_push_de_branch_pull_request_e_dispatch() {
+    let workflow = workflow();
+    for gatilho in ["workflow_dispatch:", "pull_request:", "push:"] {
+        assert!(
+            workflow.contains(gatilho),
+            "workflow sem o gatilho: {gatilho}"
+        );
+    }
     assert!(
-        espelho().contains("git config --global --add safe.directory \"$GITHUB_WORKSPACE\""),
-        "job em contêiner precisa registrar o safe.directory após o checkout"
+        workflow.contains("branches: [\"**\"]"),
+        "push deve cobrir todas as branches: é ele que dá check à branch de PR espelhada"
+    );
+    assert!(
+        workflow.contains("tags: [\"v*\"]"),
+        "push deve cobrir as tags de release"
     );
 }
 
 #[test]
-fn espelho_registra_registro_gambi_nos_dois_cargo_homes() {
-    let espelho = espelho();
-    assert!(
-        espelho.contains("\"$HOME/.cargo/config.toml\""),
-        "registro gambi deve ser gravado em $HOME/.cargo (armadilha quati#26)"
-    );
-    assert!(
-        espelho.contains("\"$CARGO_HOME/config.toml\""),
-        "registro gambi deve ser gravado em $CARGO_HOME (armadilha quati#26)"
-    );
-    assert!(
-        espelho.contains("sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"),
-        "registro gambi deve apontar pro índice da Gambi, sem token"
-    );
-}
-
-#[test]
-fn espelho_contem_so_os_checks_do_canonico() {
-    let espelho = espelho();
+fn job_test_contem_os_checks() {
+    let workflow = workflow();
     for comando in [
         "sync-version-manifests",
         "cargo fmt --check",
@@ -108,40 +116,83 @@ fn espelho_contem_so_os_checks_do_canonico() {
         "audit_cd_workflow",
         "test-apk-metadata",
     ] {
-        assert!(espelho.contains(comando), "espelho sem o check: {comando}");
+        assert!(workflow.contains(comando), "workflow sem o check: {comando}");
     }
 }
 
 #[test]
-fn espelho_nao_publica_nem_usa_segredos() {
-    let espelho = espelho();
-    for proibido in [
-        "secrets.",
-        "deploy-web",
-        "deploy-banca",
-        "deploy-apk",
-        "deploy-server",
-        "cccp package upload",
-        "docker push",
-        "docker login",
-    ] {
-        assert!(
-            !espelho.contains(proibido),
-            "espelho não deve conter publicação/segredo: {proibido}"
-        );
-    }
-}
-
-#[test]
-fn espelho_nao_junta_no_proxy_e_no_proxy_maiusculo() {
-    let espelho = espelho();
+fn jobs_de_conteiner_registram_safe_directory() {
+    let workflow = workflow();
+    let registros = workflow
+        .matches("git config --global --add safe.directory \"$GITHUB_WORKSPACE\"")
+        .count();
     assert!(
-        espelho.contains("no_proxy:"),
-        "espelho deve manter o no_proxy minúsculo"
+        registros >= 5,
+        "os cinco jobs de contêiner precisam registrar o safe.directory (encontrados: {registros})"
+    );
+}
+
+#[test]
+fn registro_gambi_nos_dois_cargo_homes() {
+    let workflow = workflow();
+    assert!(
+        workflow.contains("\"$HOME/.cargo/config.toml\""),
+        "registro gambi deve ser gravado em $HOME/.cargo (armadilha quati#26)"
     );
     assert!(
-        !espelho.contains("NO_PROXY:"),
+        workflow.contains("\"$CARGO_HOME/config.toml\""),
+        "registro gambi deve ser gravado em $CARGO_HOME (armadilha quati#26)"
+    );
+    assert!(
+        workflow.contains("sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"),
+        "registro gambi deve apontar pro índice da Gambi, sem token"
+    );
+}
+
+#[test]
+fn workflow_nao_junta_no_proxy_e_no_proxy_maiusculo() {
+    let workflow = workflow();
+    assert!(
+        workflow.contains("no_proxy:"),
+        "workflow deve manter o no_proxy minúsculo"
+    );
+    assert!(
+        !workflow.contains("NO_PROXY"),
         "GitHub rejeita o workflow com no_proxy e NO_PROXY no mesmo mapa env"
+    );
+}
+
+#[test]
+fn version_bump_aponta_pra_forja_e_nao_pro_github() {
+    let workflow = workflow();
+    assert!(
+        workflow.contains("https://gambi.2lp.in/api/v1"),
+        "version-bump deve falar com a API da forja pelo endereço constante"
+    );
+    assert!(
+        workflow.contains("/repos/lumen/lauda"),
+        "version-bump deve mirar o repo da forja (lumen/lauda), não o espelho"
+    );
+    assert!(
+        workflow.contains("remote add forge"),
+        "version-bump deve empurrar a branch de bump pra forja por remote próprio"
+    );
+}
+
+#[test]
+fn deploy_apk_tem_portao_da_keystore() {
+    let workflow = workflow();
+    assert!(
+        workflow.contains("LAUDA_KEYSTORE_B64"),
+        "deploy-apk deve materializar a keystore do secret LAUDA_KEYSTORE_B64"
+    );
+    assert!(
+        workflow.contains("LAUDA_KEYSTORE_PROPS_B64"),
+        "deploy-apk deve materializar as propriedades do secret LAUDA_KEYSTORE_PROPS_B64"
+    );
+    assert!(
+        workflow.contains("in_twolp_release.keystore"),
+        "deploy-apk deve conferir a keystore canônica em $HOME/.android"
     );
 }
 
