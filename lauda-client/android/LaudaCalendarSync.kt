@@ -60,7 +60,7 @@ object LaudaCalendarSync {
         val usernamePath = URLEncoder.encode(account.name, "UTF-8").replace("+", "%20")
 
         // ---- 1. Subida primeiro (a descida é idempotente por _SYNC_ID) --------
-        if (!pushLocalChanges(resolver, account, calendarId, serverUrl, token, syncResult)) {
+        if (!pushLocalChanges(context, resolver, account, calendarId, serverUrl, token, syncResult)) {
             return // 401 já invalidou o token e contou o erro; próxima rodada re-login
         }
 
@@ -139,7 +139,7 @@ object LaudaCalendarSync {
             put(CalendarContract.Calendars.ACCOUNT_NAME, account.name)
             put(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, CALENDAR_DISPLAY_NAME)
             put(CalendarContract.Calendars.CALENDAR_COLOR, 0xFF3366CC.toInt())
-            put(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, CalendarContract.Calendars.ACCESS_OWNER)
+            put(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, CalendarContract.Calendars.CAL_ACCESS_OWNER)
             put(CalendarContract.Calendars.OWNER_ACCOUNT, account.name)
             put(CalendarContract.Calendars.SYNC_EVENTS, 1)
             put(CalendarContract.Calendars.VISIBLE, 1)
@@ -165,6 +165,7 @@ object LaudaCalendarSync {
 
     /** Sobe criações/edições/exclusões locais. Devolve false só em 401 (sessão morta). */
     private fun pushLocalChanges(
+        context: Context,
         resolver: ContentResolver,
         account: Account,
         calendarId: Long,

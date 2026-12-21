@@ -2,8 +2,9 @@
 //! `docs/dev/ci-e-espelho-github.md`.
 //!
 //! Desde a migração completa, o workflow único e canônico é o
-//! `.github/workflows/ci.yml`: os seis jobs (checks, bump e os quatro
-//! de publicação/deploy) rodam no GitHub Actions, e não existe
+//! `.github/workflows/ci.yml`: os sete jobs (checks, o portão de
+//! compilação Android do #256, bump e os quatro de publicação/deploy)
+//! rodam no GitHub Actions, e não existe
 //! `.forgejo/workflows/` — nenhum workflow roda no runner local.
 //! Este teste trava esse desenho: arquivo único com todos os jobs,
 //! guarda de `server_url` em todos, imagens herméticas do GHCR, e a
@@ -38,10 +39,11 @@ fn forgejo_workflows_foi_removido() {
 }
 
 #[test]
-fn workflow_unico_tem_os_seis_jobs() {
+fn workflow_unico_tem_os_sete_jobs() {
     let workflow = workflow();
     for job in [
         "  test:",
+        "  android-compile:",
         "  version-bump:",
         "  deploy-web:",
         "  deploy-banca:",
@@ -81,8 +83,8 @@ fn todos_os_jobs_tem_guarda_de_server_url() {
         .matches("if: github.server_url == 'https://github.com'")
         .count();
     assert!(
-        guardas >= 6,
-        "cada um dos seis jobs precisa da guarda de server_url (encontradas: {guardas})"
+        guardas >= 7,
+        "cada um dos sete jobs precisa da guarda de server_url (encontradas: {guardas})"
     );
 }
 
@@ -179,6 +181,65 @@ fn version_bump_aponta_pra_forja_e_nao_pro_github() {
     assert!(
         workflow.contains("remote add forge"),
         "version-bump deve empurrar a branch de bump pra forja por remote próprio"
+    );
+}
+
+/// Extrai a seção de um job (indentação de 2 espaços em `jobs:`; a
+/// seção vai até o próximo job no mesmo nível).
+fn secao_do_job(workflow: &str, job: &str) -> String {
+    let marcador = format!("  {job}:");
+    let mut dentro = false;
+    let mut secao = String::new();
+    for linha in workflow.lines() {
+        if linha.starts_with(&marcador) {
+            dentro = true;
+        } else if dentro
+            && linha.starts_with("  ")
+            && !linha.starts_with("   ")
+            && linha.trim_end().ends_with(':')
+        {
+            break;
+        }
+        if dentro {
+            secao.push_str(linha);
+            secao.push('\n');
+        }
+    }
+    secao
+}
+
+#[test]
+fn job_android_compile_eh_o_portao_de_compilacao_do_kotlin() {
+    // Lacuna do #256: até aqui nenhum passo do portão de PR compilava
+    // o Kotlin Android, e um .kt com referência não resolvida (código
+    // do #238) mergeou verde e só quebrou no deploy-apk da main. O
+    // job android-compile roda o mesmo empacotamento do deploy-apk
+    // em qualquer branch, antes do merge.
+    let workflow = workflow();
+    let job = secao_do_job(&workflow, "android-compile");
+    assert!(
+        !job.is_empty(),
+        "job android-compile ausente em .github/workflows/ci.yml (#256)"
+    );
+    assert!(
+        job.contains("ghcr.io/lumenpink/gost-ci-android:latest"),
+        "android-compile deve rodar na imagem hermética com o toolchain Android"
+    );
+    assert!(
+        job.contains("if: github.server_url == 'https://github.com'"),
+        "android-compile precisa da guarda de server_url"
+    );
+    assert!(
+        !job.contains("refs/heads/main"),
+        "android-compile é portão de PR: não pode ser travado na main"
+    );
+    assert!(
+        job.contains("package-all.sh --apk"),
+        "android-compile deve compilar pelo caminho real (package-all.sh --apk, o mesmo do deploy-apk)"
+    );
+    assert!(
+        job.contains("git config --global --add safe.directory \"$GITHUB_WORKSPACE\""),
+        "android-compile precisa registrar o safe.directory (job de contêiner)"
     );
 }
 
