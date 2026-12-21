@@ -182,6 +182,65 @@ fn version_bump_aponta_pra_forja_e_nao_pro_github() {
     );
 }
 
+/// Extrai a seção de um job (indentação de 2 espaços em `jobs:`; a
+/// seção vai até o próximo job no mesmo nível).
+fn secao_do_job(workflow: &str, job: &str) -> String {
+    let marcador = format!("  {job}:");
+    let mut dentro = false;
+    let mut secao = String::new();
+    for linha in workflow.lines() {
+        if linha.starts_with(&marcador) {
+            dentro = true;
+        } else if dentro
+            && linha.starts_with("  ")
+            && !linha.starts_with("   ")
+            && linha.trim_end().ends_with(':')
+        {
+            break;
+        }
+        if dentro {
+            secao.push_str(linha);
+            secao.push('\n');
+        }
+    }
+    secao
+}
+
+#[test]
+fn job_android_compile_eh_o_portao_de_compilacao_do_kotlin() {
+    // Lacuna do #256: até aqui nenhum passo do portão de PR compilava
+    // o Kotlin Android, e um .kt com referência não resolvida (código
+    // do #238) mergeou verde e só quebrou no deploy-apk da main. O
+    // job android-compile roda o mesmo empacotamento do deploy-apk
+    // em qualquer branch, antes do merge.
+    let workflow = workflow();
+    let job = secao_do_job(&workflow, "android-compile");
+    assert!(
+        !job.is_empty(),
+        "job android-compile ausente em .github/workflows/ci.yml (#256)"
+    );
+    assert!(
+        job.contains("ghcr.io/lumenpink/gost-ci-android:latest"),
+        "android-compile deve rodar na imagem hermética com o toolchain Android"
+    );
+    assert!(
+        job.contains("if: github.server_url == 'https://github.com'"),
+        "android-compile precisa da guarda de server_url"
+    );
+    assert!(
+        !job.contains("refs/heads/main"),
+        "android-compile é portão de PR: não pode ser travado na main"
+    );
+    assert!(
+        job.contains("package-all.sh --apk"),
+        "android-compile deve compilar pelo caminho real (package-all.sh --apk, o mesmo do deploy-apk)"
+    );
+    assert!(
+        job.contains("git config --global --add safe.directory \"$GITHUB_WORKSPACE\""),
+        "android-compile precisa registrar o safe.directory (job de contêiner)"
+    );
+}
+
 #[test]
 fn deploy_apk_nao_exige_keystore_real() {
     // Correção do #253: a assinatura final do APK é do Kombinat na
