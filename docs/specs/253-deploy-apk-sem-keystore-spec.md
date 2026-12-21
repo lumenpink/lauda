@@ -39,14 +39,21 @@ Conclusão: o build pode (e deve) entregar o APK na classe
 Gradle — e a entrega re-assina com a chave da fábrica. O
 certificado final no aparelho não muda.
 
-## Mudança (só o job `deploy-apk` do `.github/workflows/ci.yml`)
+## Mudança (jobs `deploy-apk` e `deploy-web` do `.github/workflows/ci.yml`)
 
-- Remover o passo "Materializar keystore canônica (secrets da
-  owner)" e o passo "Portão da keystore (fail-fast)".
-- Remover do passo de empacotamento o laço que roda
-  `scripts/sign-release.sh` sobre os APKs (o job não assina com a
-  chave de release); o passo passa a se chamar "Package Android
-  APK".
+- No `deploy-apk`: remover o passo "Materializar keystore
+  canônica (secrets da owner)" e o passo "Portão da keystore
+  (fail-fast)".
+- No `deploy-apk`: remover do passo de empacotamento o laço que
+  roda `scripts/sign-release.sh` sobre os APKs (o job não assina
+  com a chave de release); o passo passa a se chamar "Package
+  Android APK".
+- No `deploy-web`: remover o passo "Ensure Autonomous Keystore
+  Signature on APKs", que assinava `site/*.apk` com a chave de
+  release se uma keystore aparecesse em `$HOME/.android` (sem
+  ela, era no-op com aviso). Decisão da Lumen (2026-12-21): o
+  contrato vale pro arquivo inteiro — nenhum job do workflow do
+  GitHub referencia a keystore de release.
 - O APK sai do `package-all.sh --apk` → `publish-nightly.sh` →
   Gradle `assembleDebug`, ou seja, com a **assinatura descartável
   de debug** (`CN=Android Debug`) — a classe de entrada que a
@@ -63,16 +70,23 @@ certificado final no aparelho não muda.
   como estão: o fluxo local/de casa, onde a keystore existe, segue
   podendo assinar no build; no GitHub, sem a keystore, a tentativa
   do nightly é tolerada como aviso e o APK permanece descartável.
-- Nenhum outro job do workflow muda.
+- Nenhum outro job do workflow muda além do passo da keystore
+  removido do `deploy-web`.
 - A spec do #240 não é reescrita: ela registra a decisão da época;
   esta spec registra a correção.
 
-## Alternativa recusada
+## Alternativas recusadas
 
 Jogar a keystore real no build do GitHub (registrar os dois
 secrets e manter o portão): recusada pela decisão da Lumen — a
 chave de release não sai de casa; quem assina o artefato entregue
 é o Kombinat.
+
+Restringir a asserção do contrato ao trecho do job `deploy-apk`
+e deixar o passo oportunista do `deploy-web` no lugar: recusada
+pela decisão da Lumen (2026-12-21) — deixaria o padrão recusado
+(chave de release passeando pelo build) vivo e quieto noutro job.
+O passo do `deploy-web` sai junto.
 
 ## Validação
 

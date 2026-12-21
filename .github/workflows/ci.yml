@@ -275,23 +275,9 @@ jobs:
           sed -i -E "s|/app/assets/lauda-client-[^\"']+\.js|/app/assets/${JS_NAME}|g" site/app/index.html
           sed -i -E "s|/app/assets/lauda-client_bg-[^\"']+\.wasm|/app/assets/${WASM_NAME}|g" site/app/index.html
 
-      - name: "Ensure Autonomous Keystore Signature on APKs"
-        run: |
-          if [ -f "$HOME/.android/in_twolp_release.keystore" ] && [ -f "$HOME/.android/in_twolp_release.properties" ]; then
-            echo "✅ Keystore canônica detectada em $HOME/.android/"
-            if [ -f site/lauda-latest.apk ] && [ -f scripts/sign-release.sh ]; then
-              ./scripts/sign-release.sh site/lauda-latest.apk || true
-            fi
-            if [ -f site/lauda-nightly.apk ] && [ -f scripts/sign-release.sh ]; then
-              ./scripts/sign-release.sh site/lauda-nightly.apk || true
-            fi
-          else
-            echo "Aviso: Keystore canônica não presente em ~/.android; mantendo assinatura existente."
-          fi
-          if command -v apksigner >/dev/null 2>&1; then
-            echo "Verificando assinaturas dos APKs em site/:"
-            apksigner verify --print-certs site/lauda-latest.apk || true
-          fi
+      # Sem keystore real no GitHub (#253): nenhum job deste workflow
+      # assina APK com a chave de release. A assinatura final é do
+      # Kombinat na entrega (Pratilera) — kombinat#75.
 
       - name: "Upload Site Bundle Artifact"
         uses: actions/upload-artifact@v4
@@ -456,48 +442,21 @@ jobs:
       - name: "Registrar workspace como safe.directory"
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: "Materializar keystore canônica (secrets da owner)"
-        env:
-          LAUDA_KEYSTORE_B64: ${{ secrets.LAUDA_KEYSTORE_B64 }}
-          LAUDA_KEYSTORE_PROPS_B64: ${{ secrets.LAUDA_KEYSTORE_PROPS_B64 }}
-        run: |
-          mkdir -p "$HOME/.android"
-          if [ -n "${LAUDA_KEYSTORE_B64:-}" ]; then
-            printf '%s' "$LAUDA_KEYSTORE_B64" | base64 -d > "$HOME/.android/in_twolp_release.keystore"
-            chmod 600 "$HOME/.android/in_twolp_release.keystore"
-          fi
-          if [ -n "${LAUDA_KEYSTORE_PROPS_B64:-}" ]; then
-            printf '%s' "$LAUDA_KEYSTORE_PROPS_B64" | base64 -d > "$HOME/.android/in_twolp_release.properties"
-            chmod 600 "$HOME/.android/in_twolp_release.properties"
-          fi
-
-      - name: "Portão da keystore (fail-fast)"
-        run: |
-          if [ ! -f "$HOME/.android/in_twolp_release.keystore" ] || [ ! -f "$HOME/.android/in_twolp_release.properties" ]; then
-            echo "❌ ERRO CRÍTICO: keystore canônica in_twolp_release ausente neste runner." >&2
-            echo "Registre os secrets LAUDA_KEYSTORE_B64 e LAUDA_KEYSTORE_PROPS_B64 no repo do GitHub (ato da owner). Sem a keystore, o APK sairia com assinatura de debug e seria recusado como atualização do app instalado." >&2
-            exit 1
-          fi
-          echo "✅ Keystore canônica materializada em $HOME/.android/"
-
+      # Sem keystore real no GitHub (#253): a assinatura final do APK
+      # é do Kombinat na entrega (Pratilera), que re-assina com a
+      # chave da fábrica o APK sem assinatura ou com a descartável do
+      # pipeline (CN=Android Debug) — kombinat#75. Este job só
+      # empacota; o APK sai com a assinatura de debug do Gradle.
       - name: "Sync Version Manifests"
         run: ./scripts/sync-version-manifests.sh
 
-      - name: "Package Android APK & Sign"
-        run: |
-          ./scripts/package-all.sh --apk
-          if [ -f scripts/sign-release.sh ]; then
-            for apk in target/dist/apk/lauda.apk target/dist/apk/lauda-latest.apk site/lauda.apk site/lauda-latest.apk; do
-              if [ -f "$apk" ]; then
-                ./scripts/sign-release.sh "$apk" || true
-              fi
-            done
-          fi
+      - name: "Package Android APK"
+        run: ./scripts/package-all.sh --apk
 
       - name: "Validate Generated APKs & Upload Artifact"
         run: |
           FOUND=0
-          for apk in target/dist/apk/*.apk site/*.apk; do
+          for apk in target/dist/apk/lauda.apk target/dist/apk/lauda-latest.apk site/lauda.apk site/lauda-latest.apk; do
             [ -f "$apk" ] || continue
             FOUND=$((FOUND + 1))
           done
