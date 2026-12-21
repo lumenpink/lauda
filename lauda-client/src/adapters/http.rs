@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use lauda_types::{
-    ComposeForm, LoginRequest, MailboxInfo, MailboxSyncStatus, Message, MessageEnvelope,
+    ComposeForm, CreateMailboxRequest, DeleteMailboxRequest, LoginRequest, MailboxInfo,
+    MailboxMutationOutcome, MailboxSyncStatus, Message, MessageEnvelope, RenameMailboxRequest,
     SearchResult, TokenResponse,
 };
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
@@ -42,6 +43,48 @@ impl HttpApiClient {
             .map_err(|e| ClientError::Internal(format!("Token JWT inválido: {}", e)))?;
         headers.insert(AUTHORIZATION, header_val);
         Ok(headers)
+    }
+
+    /// POST de mutação de pasta (ticket #221). Diferente das demais
+    /// chamadas, o corpo do erro é lido e devolvido na mensagem: é ele que
+    /// carrega o motivo legível da recusa (ex.: as regras do Sieve
+    /// afetadas na exclusão), que a interface mostra pra usuária.
+    async fn mailbox_mutation<T: serde::Serialize, R: serde::de::DeserializeOwned>(
+        &self,
+        token: &str,
+        path: &str,
+        payload: &T,
+    ) -> Result<R, ClientError> {
+        let url = format!("{}{}", self.base_url, path);
+        let headers = Self::auth_headers(token)?;
+        let resp = self
+            .client
+            .post(&url)
+            .headers(headers)
+            .json(payload)
+            .send()
+            .await
+            .map_err(|e| ClientError::Network(e.to_string()))?;
+
+        match resp.status() {
+            StatusCode::OK | StatusCode::CREATED => resp
+                .json::<R>()
+                .await
+                .map_err(|e| ClientError::Network(format!("Erro ao deserializar resposta: {}", e))),
+            StatusCode::UNAUTHORIZED => Err(ClientError::AuthFailed),
+            StatusCode::NOT_FOUND => Err(ClientError::NotFound),
+            status => {
+                let body = resp.text().await.unwrap_or_default();
+                if body.trim().is_empty() {
+                    Err(ClientError::Network(format!(
+                        "Status inesperado: {}",
+                        status
+                    )))
+                } else {
+                    Err(ClientError::Network(body))
+                }
+            }
+        }
     }
 }
 
@@ -92,6 +135,49 @@ impl MailApiClient for HttpApiClient {
                 status
             ))),
         }
+    }
+
+    async fn create_mailbox(&self, token: &str, name: &str) -> Result<MailboxInfo, ClientError> {
+        self.mailbox_mutation(
+            token,
+            "/mailboxes",
+            &CreateMailboxRequest {
+                name: name.to_string(),
+            },
+        )
+        .await
+    }
+
+    async fn rename_mailbox(
+        &self,
+        token: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<MailboxMutationOutcome, ClientError> {
+        self.mailbox_mutation(
+            token,
+            "/mailboxes/rename",
+            &RenameMailboxRequest {
+                from: from.to_string(),
+                to: to.to_string(),
+            },
+        )
+        .await
+    }
+
+    async fn delete_mailbox(
+        &self,
+        token: &str,
+        name: &str,
+    ) -> Result<MailboxMutationOutcome, ClientError> {
+        self.mailbox_mutation(
+            token,
+            "/mailboxes/delete",
+            &DeleteMailboxRequest {
+                name: name.to_string(),
+            },
+        )
+        .await
     }
 
     async fn list_messages(

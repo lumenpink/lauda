@@ -1,0 +1,21 @@
+--- lauda-types/src/mailbox.rs
++++ replace != with == in validate_mailbox_name
+@@ -45,17 +45,17 @@
+     }
+     for segment in trimmed.split('/') {
+         if segment.is_empty() {
+             return Err(format!(
+                 "Nome de pasta inválido: '{}' tem um segmento vazio",
+                 trimmed
+             ));
+         }
+-        if segment != segment.trim() {
++        if segment == /* ~ changed by cargo-mutants ~ */ segment.trim() {
+             return Err(format!(
+                 "Nome de pasta inválido: o segmento '{}' tem espaços nas pontas",
+                 segment
+             ));
+         }
+         if segment == "." || segment == ".." {
+             return Err(format!(
+                 "Nome de pasta inválido: o segmento '{}' não é permitido",

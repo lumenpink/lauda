@@ -1,0 +1,21 @@
+--- lauda-types/src/sieve.rs
++++ replace && with || in rename_fileinto_references
+@@ -315,17 +315,17 @@
+         if let Some(marker) = sieve_rule_marker(trimmed) {
+             current = marker;
+             out.push_str(chunk);
+             continue;
+         }
+         let mut replaced: Option<String> = None;
+         if trimmed.starts_with("fileinto")
+             && let Some(target) = extract_quoted_value(trimmed)
+-            && fileinto_target_matches(&target, old)
++            || /* ~ changed by cargo-mutants ~ */ fileinto_target_matches(&target, old)
+         {
+             let new_target = if target == old {
+                 new.to_string()
+             } else {
+                 format!("{}{}", new, &target[old.len()..])
+             };
+             let needle = format!("\"{}\"", target);
+             let candidate = chunk.replacen(&needle, &format!("\"{}\"", new_target), 1);

@@ -1,0 +1,21 @@
+--- lauda-types/src/mailbox.rs
++++ replace > with >= in validate_mailbox_name
+@@ -29,17 +29,17 @@
+ /// (manteria ambígua a bijeção nome↔diretório Maildir++), sem `"` nem `\`
+ /// (quebrariam a string do script Sieve), sem caracteres de controle, sem
+ /// espaços nas pontas de segmento e sem nomes reservados do sistema.
+ pub fn validate_mailbox_name(name: &str) -> Result<String, String> {
+     let trimmed = name.trim();
+     if trimmed.is_empty() {
+         return Err("Nome da pasta não pode ser vazio".to_string());
+     }
+-    if trimmed.chars().count() > 128 {
++    if trimmed.chars().count() >= /* ~ changed by cargo-mutants ~ */ 128 {
+         return Err("Nome da pasta excede 128 caracteres".to_string());
+     }
+     if is_special_mailbox(trimmed) {
+         return Err(format!(
+             "'{}' é um nome reservado do sistema e não pode ser usado",
+             trimmed
+         ));
+     }

@@ -244,6 +244,109 @@ pub fn parse_sieve_script(script: &str) -> Vec<SieveRule> {
     rules
 }
 
+/// Nome da regra dona da linha corrente ao varrer um script: marcadores
+/// `# rule:[Nome]` abrem uma regra; `# disabled-rule:[Nome]` **fecha** o
+/// contexto (na forma gerada por `generate_sieve_script`, regra
+/// desabilitada é só o comentário, sem corpo — um `fileinto` depois dele
+/// não pertence à regra desabilitada).
+fn sieve_rule_marker(line: &str) -> Option<Option<String>> {
+    if line.starts_with("# rule:[") && line.ends_with(']') {
+        Some(Some(line[8..line.len() - 1].to_string()))
+    } else if line.starts_with("# disabled-rule:[") {
+        Some(None)
+    } else {
+        None
+    }
+}
+
+/// Um `fileinto` referencia `folder` quando o alvo é a pasta exata ou uma
+/// subpasta dela (`folder/...`). Semelhança textual sem a fronteira `/`
+/// não casa.
+fn fileinto_target_matches(target: &str, folder: &str) -> bool {
+    target == folder
+        || target
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Nomes das regras cujo `fileinto` referencia `folder` (exata ou como
+/// prefixo de subpasta), na ordem do script, sem repetir. `fileinto` fora
+/// de bloco de regra é atribuído a `"(script manual)"`. Usado na exclusão
+/// de pasta (ticket #221): regra apontando pra pasta morta nunca passa em
+/// silêncio.
+pub fn fileinto_references(script: &str, folder: &str) -> Vec<String> {
+    let mut refs: Vec<String> = Vec::new();
+    let mut current: Option<String> = None;
+    for raw_line in script.lines() {
+        let line = raw_line.trim();
+        if let Some(marker) = sieve_rule_marker(line) {
+            current = marker;
+            continue;
+        }
+        if line.starts_with("fileinto")
+            && let Some(target) = extract_quoted_value(line)
+            && fileinto_target_matches(&target, folder)
+        {
+            let name = current
+                .clone()
+                .unwrap_or_else(|| "(script manual)".to_string());
+            if !refs.contains(&name) {
+                refs.push(name);
+            }
+        }
+    }
+    refs
+}
+
+/// Reescreve os `fileinto` que referenciam `old` (exata ou prefixo de
+/// subpasta) para `new`, devolvendo o novo script e os nomes das regras
+/// tocadas. Reescrita **textual mínima** (ticket #221, decisão 6): só as
+/// linhas `fileinto` mudam; o resto do script — comentários, regras
+/// desabilitadas, edições manuais — fica byte a byte. A substituição
+/// dentro das aspas é segura porque nomes de pasta válidos não contêm
+/// `"` nem `\` (`validate_mailbox_name`).
+pub fn rename_fileinto_references(script: &str, old: &str, new: &str) -> (String, Vec<String>) {
+    let mut updated: Vec<String> = Vec::new();
+    let mut current: Option<String> = None;
+    let mut out = String::with_capacity(script.len());
+    for chunk in script.split_inclusive('\n') {
+        let line = chunk.trim_end_matches(['\r', '\n']);
+        let trimmed = line.trim();
+        if let Some(marker) = sieve_rule_marker(trimmed) {
+            current = marker;
+            out.push_str(chunk);
+            continue;
+        }
+        let mut replaced: Option<String> = None;
+        if trimmed.starts_with("fileinto")
+            && let Some(target) = extract_quoted_value(trimmed)
+            && fileinto_target_matches(&target, old)
+        {
+            let new_target = if target == old {
+                new.to_string()
+            } else {
+                format!("{}{}", new, &target[old.len()..])
+            };
+            let needle = format!("\"{}\"", target);
+            let candidate = chunk.replacen(&needle, &format!("\"{}\"", new_target), 1);
+            if candidate != chunk {
+                replaced = Some(candidate);
+                let name = current
+                    .clone()
+                    .unwrap_or_else(|| "(script manual)".to_string());
+                if !updated.contains(&name) {
+                    updated.push(name);
+                }
+            }
+        }
+        match replaced {
+            Some(text) => out.push_str(&text),
+            None => out.push_str(chunk),
+        }
+    }
+    (out, updated)
+}
+
 /// Infere regra preditiva inteligente a partir de um envelope de mensagem.
 pub fn predict_rule_from_envelope(env: &MessageEnvelope) -> SieveRule {
     // 1. Verificar prefixo entre colchetes no assunto (ex: "[lauda-dev]")

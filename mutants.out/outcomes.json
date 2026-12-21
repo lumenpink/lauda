@@ -1,0 +1,2584 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success",
+      "log_path": "log/baseline.log",
+      "diff_path": null,
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 16.318711338,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.552859519,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/mailbox.rs:20:5: replace is_special_mailbox -> bool with true",
+          "package": "lauda-types",
+          "file": "lauda-types/src/mailbox.rs",
+          "function": {
+            "function_name": "is_special_mailbox",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 18,
+                "column": 1
+              },
+              "end": {
+                "line": 24,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 20,
+              "column": 5
+            },
+            "end": {
+              "line": 23,
+              "column": 50
+            }
+          },
+          "replacement": "true",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__mailbox.rs_line_20_col_5.log",
+      "diff_path": "diff/lauda-types__src__mailbox.rs_line_20_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 1.092269395,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/mailbox.rs:20:5: replace is_special_mailbox -> bool with false",
+          "package": "lauda-types",
+          "file": "lauda-types/src/mailbox.rs",
+          "function": {
+            "function_name": "is_special_mailbox",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 18,
+                "column": 1
+              },
+              "end": {
+                "line": 24,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 20,
+              "column": 5
+            },
+            "end": {
+              "line": 23,
+              "column": 50
+            }
+          },
+          "replacement": "false",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__mailbox.rs_line_20_col_5_001.log",
+      "diff_path": "diff/lauda-types__src__mailbox.rs_line_20_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.903233105,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/mailbox.rs:33:5: replace validate_mailbox_name -> Result<String, String> with Ok(String::new())",
+          "package": "lauda-types",
+          "file": "lauda-types/src/mailbox.rs",
+          "function": {
+            "function_name": "validate_mailbox_name",
+            "return_type": "-> Result<String, String>",
+            "span": {
+              "start": {
+                "line": 26,
+                "column": 1
+              },
+              "end": {
+                "line": 82,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 33,
+              "column": 5
+            },
+            "end": {
+              "line": 81,
+              "column": 28
+            }
+          },
+          "replacement": "Ok(String::new())",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__mailbox.rs_line_33_col_5.log",
+      "diff_path": "diff/lauda-types__src__mailbox.rs_line_33_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.998029463,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/mailbox.rs:33:5: replace validate_mailbox_name -> Result<String, String> with Ok(\"xyzzy\".into())",
+          "package": "lauda-types",
+          "file": "lauda-types/src/mailbox.rs",
+          "function": {
+            "function_name": "validate_mailbox_name",
+            "return_type": "-> Result<String, String>",
+            "span": {
+              "start": {
+                "line": 26,
+                "column": 1
+              },
+              "end": {
+                "line": 82,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 33,
+              "column": 5
+            },
+            "end": {
+              "line": 81,
+              "column": 28
+            }
+          },
+          "replacement": "Ok(\"xyzzy\".into())",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__mailbox.rs_line_33_col_5_001.log",
+      "diff_path": "diff/lauda-types__src__mailbox.rs_line_33_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.953032185,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/mailbox.rs:37:32: replace > with == in validate_mailbox_name",
+          "package": "lauda-types",
+          "file": "lauda-types/src/mailbox.rs",
+          "function": {
+            "function_name": "validate_mailbox_name",
+            "return_type": "-> Result<String, String>",
+            "span": {
+              "start": {
+                "line": 26,
+                "column": 1
+              },
+              "end": {
+                "line": 82,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 37,
+              "column": 32
+            },
+            "end": {
+              "line": 37,
+              "column": 33
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__mailbox.rs_line_37_col_32.log",
+      "diff_path": "diff/lauda-types__src__mailbox.rs_line_37_col_32.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.491646549,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.20197815,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/mailbox.rs:37:32: replace > with < in validate_mailbox_name",
+          "package": "lauda-types",
+          "file": "lauda-types/src/mailbox.rs",
+          "function": {
+            "function_name": "validate_mailbox_name",
+            "return_type": "-> Result<String, String>",
+            "span": {
+              "start": {
+                "line": 26,
+                "column": 1
+              },
+              "end": {
+                "line": 82,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 37,
+              "column": 32
+            },
+            "end": {
+              "line": 37,
+              "column": 33
+            }
+          },
+          "replacement": "<",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__mailbox.rs_line_37_col_32_001.log",
+      "diff_path": "diff/lauda-types__src__mailbox.rs_line_37_col_32_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.197336092,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.252241618,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/mailbox.rs:37:32: replace > with >= in validate_mailbox_name",
+          "package": "lauda-types",
+          "file": "lauda-types/src/mailbox.rs",
+          "function": {
+            "function_name": "validate_mailbox_name",
+            "return_type": "-> Result<String, String>",
+            "span": {
+              "start": {
+                "line": 26,
+                "column": 1
+              },
+              "end": {
+                "line": 82,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 37,
+              "column": 32
+            },
+            "end": {
+              "line": 37,
+              "column": 33
+            }
+          },
+          "replacement": ">=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__mailbox.rs_line_37_col_32_002.log",
+      "diff_path": "diff/lauda-types__src__mailbox.rs_line_37_col_32_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.297689758,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.251982278,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/mailbox.rs:53:20: replace != with == in validate_mailbox_name",
+          "package": "lauda-types",
+          "file": "lauda-types/src/mailbox.rs",
+          "function": {
+            "function_name": "validate_mailbox_name",
+            "return_type": "-> Result<String, String>",
+            "span": {
+              "start": {
+                "line": 26,
+                "column": 1
+              },
+              "end": {
+                "line": 82,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 53,
+              "column": 20
+            },
+            "end": {
+              "line": 53,
+              "column": 22
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__mailbox.rs_line_53_col_20.log",
+      "diff_path": "diff/lauda-types__src__mailbox.rs_line_53_col_20.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.148568571,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.252213926,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/mailbox.rs:59:27: replace || with && in validate_mailbox_name",
+          "package": "lauda-types",
+          "file": "lauda-types/src/mailbox.rs",
+          "function": {
+            "function_name": "validate_mailbox_name",
+            "return_type": "-> Result<String, String>",
+            "span": {
+              "start": {
+                "line": 26,
+                "column": 1
+              },
+              "end": {
+                "line": 82,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 59,
+              "column": 27
+            },
+            "end": {
+              "line": 59,
+              "column": 29
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/lauda-types__src__mailbox.rs_line_59_col_27.log",
+      "diff_path": "diff/lauda-types__src__mailbox.rs_line_59_col_27.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.544040867,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.552704075,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/mailbox.rs:59:20: replace == with != in validate_mailbox_name",
+          "package": "lauda-types",
+          "file": "lauda-types/src/mailbox.rs",
+          "function": {
+            "function_name": "validate_mailbox_name",
+            "return_type": "-> Result<String, String>",
+            "span": {
+              "start": {
+                "line": 26,
+                "column": 1
+              },
+              "end": {
+                "line": 82,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 59,
+              "column": 20
+            },
+            "end": {
+              "line": 59,
+              "column": 22
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__mailbox.rs_line_59_col_20.log",
+      "diff_path": "diff/lauda-types__src__mailbox.rs_line_59_col_20.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.346264609,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.252490491,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/mailbox.rs:59:38: replace == with != in validate_mailbox_name",
+          "package": "lauda-types",
+          "file": "lauda-types/src/mailbox.rs",
+          "function": {
+            "function_name": "validate_mailbox_name",
+            "return_type": "-> Result<String, String>",
+            "span": {
+              "start": {
+                "line": 26,
+                "column": 1
+              },
+              "end": {
+                "line": 82,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 59,
+              "column": 38
+            },
+            "end": {
+              "line": 59,
+              "column": 40
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__mailbox.rs_line_59_col_38.log",
+      "diff_path": "diff/lauda-types__src__mailbox.rs_line_59_col_38.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.196108438,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.202101595,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/mailbox.rs:73:49: replace || with && in validate_mailbox_name",
+          "package": "lauda-types",
+          "file": "lauda-types/src/mailbox.rs",
+          "function": {
+            "function_name": "validate_mailbox_name",
+            "return_type": "-> Result<String, String>",
+            "span": {
+              "start": {
+                "line": 26,
+                "column": 1
+              },
+              "end": {
+                "line": 82,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 73,
+              "column": 49
+            },
+            "end": {
+              "line": 73,
+              "column": 51
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__mailbox.rs_line_73_col_49.log",
+      "diff_path": "diff/lauda-types__src__mailbox.rs_line_73_col_49.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.197981551,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.252065543,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/mailbox.rs:73:37: replace || with && in validate_mailbox_name",
+          "package": "lauda-types",
+          "file": "lauda-types/src/mailbox.rs",
+          "function": {
+            "function_name": "validate_mailbox_name",
+            "return_type": "-> Result<String, String>",
+            "span": {
+              "start": {
+                "line": 26,
+                "column": 1
+              },
+              "end": {
+                "line": 82,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 73,
+              "column": 37
+            },
+            "end": {
+              "line": 73,
+              "column": 39
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__mailbox.rs_line_73_col_37.log",
+      "diff_path": "diff/lauda-types__src__mailbox.rs_line_73_col_37.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.395360583,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.201982306,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/mailbox.rs:73:42: replace == with != in validate_mailbox_name",
+          "package": "lauda-types",
+          "file": "lauda-types/src/mailbox.rs",
+          "function": {
+            "function_name": "validate_mailbox_name",
+            "return_type": "-> Result<String, String>",
+            "span": {
+              "start": {
+                "line": 26,
+                "column": 1
+              },
+              "end": {
+                "line": 82,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 73,
+              "column": 42
+            },
+            "end": {
+              "line": 73,
+              "column": 44
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__mailbox.rs_line_73_col_42.log",
+      "diff_path": "diff/lauda-types__src__mailbox.rs_line_73_col_42.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.247177005,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.2020252,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/mailbox.rs:73:54: replace == with != in validate_mailbox_name",
+          "package": "lauda-types",
+          "file": "lauda-types/src/mailbox.rs",
+          "function": {
+            "function_name": "validate_mailbox_name",
+            "return_type": "-> Result<String, String>",
+            "span": {
+              "start": {
+                "line": 26,
+                "column": 1
+              },
+              "end": {
+                "line": 82,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 73,
+              "column": 54
+            },
+            "end": {
+              "line": 73,
+              "column": 56
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__mailbox.rs_line_73_col_54.log",
+      "diff_path": "diff/lauda-types__src__mailbox.rs_line_73_col_54.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.146732393,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.252092253,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:253:5: replace sieve_rule_marker -> Option<Option<String>> with None",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "sieve_rule_marker",
+            "return_type": "-> Option<Option<String>>",
+            "span": {
+              "start": {
+                "line": 247,
+                "column": 1
+              },
+              "end": {
+                "line": 260,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 253,
+              "column": 5
+            },
+            "end": {
+              "line": 259,
+              "column": 6
+            }
+          },
+          "replacement": "None",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_253_col_5.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_253_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.854007956,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:253:5: replace sieve_rule_marker -> Option<Option<String>> with Some(None)",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "sieve_rule_marker",
+            "return_type": "-> Option<Option<String>>",
+            "span": {
+              "start": {
+                "line": 247,
+                "column": 1
+              },
+              "end": {
+                "line": 260,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 253,
+              "column": 5
+            },
+            "end": {
+              "line": 259,
+              "column": 6
+            }
+          },
+          "replacement": "Some(None)",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_253_col_5_001.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_253_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 1.004473322,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:253:5: replace sieve_rule_marker -> Option<Option<String>> with Some(Some(String::new()))",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "sieve_rule_marker",
+            "return_type": "-> Option<Option<String>>",
+            "span": {
+              "start": {
+                "line": 247,
+                "column": 1
+              },
+              "end": {
+                "line": 260,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 253,
+              "column": 5
+            },
+            "end": {
+              "line": 259,
+              "column": 6
+            }
+          },
+          "replacement": "Some(Some(String::new()))",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_253_col_5_002.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_253_col_5_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 1.004105499,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:253:5: replace sieve_rule_marker -> Option<Option<String>> with Some(Some(\"xyzzy\".into()))",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "sieve_rule_marker",
+            "return_type": "-> Option<Option<String>>",
+            "span": {
+              "start": {
+                "line": 247,
+                "column": 1
+              },
+              "end": {
+                "line": 260,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 253,
+              "column": 5
+            },
+            "end": {
+              "line": 259,
+              "column": 6
+            }
+          },
+          "replacement": "Some(Some(\"xyzzy\".into()))",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_253_col_5_003.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_253_col_5_003.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.829739034,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:253:37: replace && with || in sieve_rule_marker",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "sieve_rule_marker",
+            "return_type": "-> Option<Option<String>>",
+            "span": {
+              "start": {
+                "line": 247,
+                "column": 1
+              },
+              "end": {
+                "line": 260,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 253,
+              "column": 37
+            },
+            "end": {
+              "line": 253,
+              "column": 39
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__sieve.rs_line_253_col_37.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_253_col_37.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.251646779,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.252148358,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:254:38: replace - with + in sieve_rule_marker",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "sieve_rule_marker",
+            "return_type": "-> Option<Option<String>>",
+            "span": {
+              "start": {
+                "line": 247,
+                "column": 1
+              },
+              "end": {
+                "line": 260,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 254,
+              "column": 38
+            },
+            "end": {
+              "line": 254,
+              "column": 39
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__sieve.rs_line_254_col_38.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_254_col_38.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.200793435,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.252174657,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:254:38: replace - with / in sieve_rule_marker",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "sieve_rule_marker",
+            "return_type": "-> Option<Option<String>>",
+            "span": {
+              "start": {
+                "line": 247,
+                "column": 1
+              },
+              "end": {
+                "line": 260,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 254,
+              "column": 38
+            },
+            "end": {
+              "line": 254,
+              "column": 39
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__sieve.rs_line_254_col_38_001.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_254_col_38_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.240802331,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.251919914,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:266:5: replace fileinto_target_matches -> bool with true",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "fileinto_target_matches",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 262,
+                "column": 1
+              },
+              "end": {
+                "line": 270,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 266,
+              "column": 5
+            },
+            "end": {
+              "line": 269,
+              "column": 55
+            }
+          },
+          "replacement": "true",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_266_col_5.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_266_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.903065503,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:266:5: replace fileinto_target_matches -> bool with false",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "fileinto_target_matches",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 262,
+                "column": 1
+              },
+              "end": {
+                "line": 270,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 266,
+              "column": 5
+            },
+            "end": {
+              "line": 269,
+              "column": 55
+            }
+          },
+          "replacement": "false",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_266_col_5_001.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_266_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.853389107,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:267:9: replace || with && in fileinto_target_matches",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "fileinto_target_matches",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 262,
+                "column": 1
+              },
+              "end": {
+                "line": 270,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 267,
+              "column": 9
+            },
+            "end": {
+              "line": 267,
+              "column": 11
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__sieve.rs_line_267_col_9.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_267_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.2861003,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.252035869,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:266:12: replace == with != in fileinto_target_matches",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "fileinto_target_matches",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 262,
+                "column": 1
+              },
+              "end": {
+                "line": 270,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 266,
+              "column": 12
+            },
+            "end": {
+              "line": 266,
+              "column": 14
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__sieve.rs_line_266_col_12.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_266_col_12.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.196013496,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.252302419,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:278:5: replace fileinto_references -> Vec<String> with vec![]",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "fileinto_references",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 272,
+                "column": 1
+              },
+              "end": {
+                "line": 299,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 278,
+              "column": 5
+            },
+            "end": {
+              "line": 298,
+              "column": 9
+            }
+          },
+          "replacement": "vec![]",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_278_col_5.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_278_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.903601227,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:278:5: replace fileinto_references -> Vec<String> with vec![String::new()]",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "fileinto_references",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 272,
+                "column": 1
+              },
+              "end": {
+                "line": 299,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 278,
+              "column": 5
+            },
+            "end": {
+              "line": 298,
+              "column": 9
+            }
+          },
+          "replacement": "vec![String::new()]",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_278_col_5_001.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_278_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.941348235,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:278:5: replace fileinto_references -> Vec<String> with vec![\"xyzzy\".into()]",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "fileinto_references",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 272,
+                "column": 1
+              },
+              "end": {
+                "line": 299,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 278,
+              "column": 5
+            },
+            "end": {
+              "line": 298,
+              "column": 9
+            }
+          },
+          "replacement": "vec![\"xyzzy\".into()]",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_278_col_5_002.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_278_col_5_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.903748779,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:288:13: replace && with || in fileinto_references",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "fileinto_references",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 272,
+                "column": 1
+              },
+              "end": {
+                "line": 299,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 288,
+              "column": 13
+            },
+            "end": {
+              "line": 288,
+              "column": 15
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_288_col_13.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_288_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.803997849,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:287:13: replace && with || in fileinto_references",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "fileinto_references",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 272,
+                "column": 1
+              },
+              "end": {
+                "line": 299,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 287,
+              "column": 13
+            },
+            "end": {
+              "line": 287,
+              "column": 15
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_287_col_13.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_287_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 1.038203215,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:293:16: delete ! in fileinto_references",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "fileinto_references",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 272,
+                "column": 1
+              },
+              "end": {
+                "line": 299,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 293,
+              "column": 16
+            },
+            "end": {
+              "line": 293,
+              "column": 17
+            }
+          },
+          "replacement": "",
+          "genre": "UnaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__sieve.rs_line_293_col_16.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_293_col_16.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.649189986,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.252345543,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with (String::new(), vec![])",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "rename_fileinto_references",
+            "return_type": "-> (String, Vec<String>)",
+            "span": {
+              "start": {
+                "line": 301,
+                "column": 1
+              },
+              "end": {
+                "line": 348,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 309,
+              "column": 5
+            },
+            "end": {
+              "line": 347,
+              "column": 19
+            }
+          },
+          "replacement": "(String::new(), vec![])",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_309_col_5.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_309_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.904018254,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with (String::new(), vec![String::new()])",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "rename_fileinto_references",
+            "return_type": "-> (String, Vec<String>)",
+            "span": {
+              "start": {
+                "line": 301,
+                "column": 1
+              },
+              "end": {
+                "line": 348,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 309,
+              "column": 5
+            },
+            "end": {
+              "line": 347,
+              "column": 19
+            }
+          },
+          "replacement": "(String::new(), vec![String::new()])",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_309_col_5_001.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_309_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.903951704,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with (String::new(), vec![\"xyzzy\".into()])",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "rename_fileinto_references",
+            "return_type": "-> (String, Vec<String>)",
+            "span": {
+              "start": {
+                "line": 301,
+                "column": 1
+              },
+              "end": {
+                "line": 348,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 309,
+              "column": 5
+            },
+            "end": {
+              "line": 347,
+              "column": 19
+            }
+          },
+          "replacement": "(String::new(), vec![\"xyzzy\".into()])",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_309_col_5_002.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_309_col_5_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.853259893,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with (\"xyzzy\".into(), vec![])",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "rename_fileinto_references",
+            "return_type": "-> (String, Vec<String>)",
+            "span": {
+              "start": {
+                "line": 301,
+                "column": 1
+              },
+              "end": {
+                "line": 348,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 309,
+              "column": 5
+            },
+            "end": {
+              "line": 347,
+              "column": 19
+            }
+          },
+          "replacement": "(\"xyzzy\".into(), vec![])",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_309_col_5_003.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_309_col_5_003.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.980505441,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with (\"xyzzy\".into(), vec![String::new()])",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "rename_fileinto_references",
+            "return_type": "-> (String, Vec<String>)",
+            "span": {
+              "start": {
+                "line": 301,
+                "column": 1
+              },
+              "end": {
+                "line": 348,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 309,
+              "column": 5
+            },
+            "end": {
+              "line": 347,
+              "column": 19
+            }
+          },
+          "replacement": "(\"xyzzy\".into(), vec![String::new()])",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_309_col_5_004.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_309_col_5_004.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.85364441,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with (\"xyzzy\".into(), vec![\"xyzzy\".into()])",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "rename_fileinto_references",
+            "return_type": "-> (String, Vec<String>)",
+            "span": {
+              "start": {
+                "line": 301,
+                "column": 1
+              },
+              "end": {
+                "line": 348,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 309,
+              "column": 5
+            },
+            "end": {
+              "line": 347,
+              "column": 19
+            }
+          },
+          "replacement": "(\"xyzzy\".into(), vec![\"xyzzy\".into()])",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_309_col_5_005.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_309_col_5_005.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.854151742,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:323:13: replace && with || in rename_fileinto_references",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "rename_fileinto_references",
+            "return_type": "-> (String, Vec<String>)",
+            "span": {
+              "start": {
+                "line": 301,
+                "column": 1
+              },
+              "end": {
+                "line": 348,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 323,
+              "column": 13
+            },
+            "end": {
+              "line": 323,
+              "column": 15
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_323_col_13.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_323_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.753837005,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:322:13: replace && with || in rename_fileinto_references",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "rename_fileinto_references",
+            "return_type": "-> (String, Vec<String>)",
+            "span": {
+              "start": {
+                "line": 301,
+                "column": 1
+              },
+              "end": {
+                "line": 348,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 322,
+              "column": 13
+            },
+            "end": {
+              "line": 322,
+              "column": 15
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/lauda-types__src__sieve.rs_line_322_col_13.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_322_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.803176905,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:325:40: replace == with != in rename_fileinto_references",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "rename_fileinto_references",
+            "return_type": "-> (String, Vec<String>)",
+            "span": {
+              "start": {
+                "line": 301,
+                "column": 1
+              },
+              "end": {
+                "line": 348,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 325,
+              "column": 40
+            },
+            "end": {
+              "line": 325,
+              "column": 42
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__sieve.rs_line_325_col_40.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_325_col_40.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.474968288,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.403147104,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:332:26: replace != with == in rename_fileinto_references",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "rename_fileinto_references",
+            "return_type": "-> (String, Vec<String>)",
+            "span": {
+              "start": {
+                "line": 301,
+                "column": 1
+              },
+              "end": {
+                "line": 348,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 332,
+              "column": 26
+            },
+            "end": {
+              "line": 332,
+              "column": 28
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__sieve.rs_line_332_col_26.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_332_col_26.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.245203251,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.252559004,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "lauda-types/src/sieve.rs:337:20: delete ! in rename_fileinto_references",
+          "package": "lauda-types",
+          "file": "lauda-types/src/sieve.rs",
+          "function": {
+            "function_name": "rename_fileinto_references",
+            "return_type": "-> (String, Vec<String>)",
+            "span": {
+              "start": {
+                "line": 301,
+                "column": 1
+              },
+              "end": {
+                "line": 348,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 337,
+              "column": 20
+            },
+            "end": {
+              "line": 337,
+              "column": 21
+            }
+          },
+          "replacement": "",
+          "genre": "UnaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/lauda-types__src__sieve.rs_line_337_col_20.log",
+      "diff_path": "diff/lauda-types__src__sieve.rs_line_337_col_20.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.294262019,
+          "process_status": "Success",
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.252068687,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/hatch/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=lauda-types@0.6.0-dev.323+20261220.3a742fd"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 43,
+  "missed": 1,
+  "caught": 19,
+  "timeout": 0,
+  "unviable": 23,
+  "success": 0,
+  "start_time": "2026-12-20T23:16:00.916497357Z",
+  "end_time": "2026-12-20T23:17:30.584550804Z",
+  "cargo_mutants_version": "27.1.0"
+}

@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use lauda_types::{
-    ComposeForm, ComposeResponse, Draft, MailboxInfo, Message, MessageEnvelope, SearchResult,
-    ThreadDetail, ThreadSummary,
+    ComposeForm, ComposeResponse, Draft, MailboxInfo, MailboxMutationOutcome, Message,
+    MessageEnvelope, SearchResult, ThreadDetail, ThreadSummary,
 };
 use thiserror::Error;
 
@@ -24,6 +24,43 @@ pub enum BackendError {
 pub trait MailBackend: Send + Sync {
     async fn authenticate(&self, username: &str, password: &str) -> Result<(), BackendError>;
     async fn list_mailboxes(&self, username: &str) -> Result<Vec<MailboxInfo>, BackendError>;
+    /// Cria uma pasta/caixa nova (ticket #221). A implementação padrão
+    /// recusa: backends sem gestão de pastas não fingem suporte.
+    async fn create_mailbox(
+        &self,
+        username: &str,
+        name: &str,
+    ) -> Result<MailboxInfo, BackendError> {
+        let _ = (username, name);
+        Err(BackendError::Internal(
+            "Criação de caixas não suportada neste backend".to_string(),
+        ))
+    }
+    /// Renomeia uma pasta/caixa, ajustando as referências do Sieve na
+    /// mesma operação (ticket #221).
+    async fn rename_mailbox(
+        &self,
+        username: &str,
+        old_name: &str,
+        new_name: &str,
+    ) -> Result<MailboxMutationOutcome, BackendError> {
+        let _ = (username, old_name, new_name);
+        Err(BackendError::Internal(
+            "Renomeação de caixas não suportada neste backend".to_string(),
+        ))
+    }
+    /// Exclui uma pasta/caixa vazia e sem regras do Sieve apontando pra
+    /// ela (ticket #221).
+    async fn delete_mailbox(
+        &self,
+        username: &str,
+        name: &str,
+    ) -> Result<MailboxMutationOutcome, BackendError> {
+        let _ = (username, name);
+        Err(BackendError::Internal(
+            "Exclusão de caixas não suportada neste backend".to_string(),
+        ))
+    }
     async fn list_messages(
         &self,
         username: &str,

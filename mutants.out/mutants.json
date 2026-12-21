@@ -1,0 +1,1378 @@
+[
+  {
+    "diff": "--- lauda-types/src/mailbox.rs\n+++ replace is_special_mailbox -> bool with true\n@@ -12,20 +12,17 @@\n /// nem excluídas pela API (spec do ticket #221, decisão 3). A comparação é\n /// do nome de topo inteiro, case-insensitive — `Cartas/Sent` é pasta comum.\n pub const SPECIAL_MAILBOXES: [&str; 8] = [\n     \"INBOX\", \"Sent\", \"Drafts\", \"Trash\", \"Junk\", \"Spam\", \"Archive\", \"All\",\n ];\n \n /// `true` se `name` é uma das caixas especiais do sistema.\n pub fn is_special_mailbox(name: &str) -> bool {\n-    let trimmed = name.trim();\n-    SPECIAL_MAILBOXES\n-        .iter()\n-        .any(|s| s.eq_ignore_ascii_case(trimmed))\n+    true /* ~ changed by cargo-mutants ~ */\n }\n \n /// Valida um nome de pasta para criação ou destino de renomeação e devolve\n /// o nome normalizado (após `trim`). Validação na borda (spec #221,\n /// decisão 4): segmentos separados por `/`, sem `.` dentro do segmento\n /// (manteria ambígua a bijeção nome↔diretório Maildir++), sem `\"` nem `\\`\n /// (quebrariam a string do script Sieve), sem caracteres de controle, sem\n /// espaços nas pontas de segmento e sem nomes reservados do sistema.\n",
+    "file": "lauda-types/src/mailbox.rs",
+    "function": {
+      "function_name": "is_special_mailbox",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 24
+        },
+        "start": {
+          "column": 1,
+          "line": 18
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/mailbox.rs:20:5: replace is_special_mailbox -> bool with true",
+    "package": "lauda-types",
+    "replacement": "true",
+    "span": {
+      "end": {
+        "column": 50,
+        "line": 23
+      },
+      "start": {
+        "column": 5,
+        "line": 20
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/mailbox.rs\n+++ replace is_special_mailbox -> bool with false\n@@ -12,20 +12,17 @@\n /// nem excluídas pela API (spec do ticket #221, decisão 3). A comparação é\n /// do nome de topo inteiro, case-insensitive — `Cartas/Sent` é pasta comum.\n pub const SPECIAL_MAILBOXES: [&str; 8] = [\n     \"INBOX\", \"Sent\", \"Drafts\", \"Trash\", \"Junk\", \"Spam\", \"Archive\", \"All\",\n ];\n \n /// `true` se `name` é uma das caixas especiais do sistema.\n pub fn is_special_mailbox(name: &str) -> bool {\n-    let trimmed = name.trim();\n-    SPECIAL_MAILBOXES\n-        .iter()\n-        .any(|s| s.eq_ignore_ascii_case(trimmed))\n+    false /* ~ changed by cargo-mutants ~ */\n }\n \n /// Valida um nome de pasta para criação ou destino de renomeação e devolve\n /// o nome normalizado (após `trim`). Validação na borda (spec #221,\n /// decisão 4): segmentos separados por `/`, sem `.` dentro do segmento\n /// (manteria ambígua a bijeção nome↔diretório Maildir++), sem `\"` nem `\\`\n /// (quebrariam a string do script Sieve), sem caracteres de controle, sem\n /// espaços nas pontas de segmento e sem nomes reservados do sistema.\n",
+    "file": "lauda-types/src/mailbox.rs",
+    "function": {
+      "function_name": "is_special_mailbox",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 24
+        },
+        "start": {
+          "column": 1,
+          "line": 18
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/mailbox.rs:20:5: replace is_special_mailbox -> bool with false",
+    "package": "lauda-types",
+    "replacement": "false",
+    "span": {
+      "end": {
+        "column": 50,
+        "line": 23
+      },
+      "start": {
+        "column": 5,
+        "line": 20
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/mailbox.rs\n+++ replace validate_mailbox_name -> Result<String, String> with Ok(String::new())\n@@ -25,65 +25,17 @@\n \n /// Valida um nome de pasta para criação ou destino de renomeação e devolve\n /// o nome normalizado (após `trim`). Validação na borda (spec #221,\n /// decisão 4): segmentos separados por `/`, sem `.` dentro do segmento\n /// (manteria ambígua a bijeção nome↔diretório Maildir++), sem `\"` nem `\\`\n /// (quebrariam a string do script Sieve), sem caracteres de controle, sem\n /// espaços nas pontas de segmento e sem nomes reservados do sistema.\n pub fn validate_mailbox_name(name: &str) -> Result<String, String> {\n-    let trimmed = name.trim();\n-    if trimmed.is_empty() {\n-        return Err(\"Nome da pasta não pode ser vazio\".to_string());\n-    }\n-    if trimmed.chars().count() > 128 {\n-        return Err(\"Nome da pasta excede 128 caracteres\".to_string());\n-    }\n-    if is_special_mailbox(trimmed) {\n-        return Err(format!(\n-            \"'{}' é um nome reservado do sistema e não pode ser usado\",\n-            trimmed\n-        ));\n-    }\n-    for segment in trimmed.split('/') {\n-        if segment.is_empty() {\n-            return Err(format!(\n-                \"Nome de pasta inválido: '{}' tem um segmento vazio\",\n-                trimmed\n-            ));\n-        }\n-        if segment != segment.trim() {\n-            return Err(format!(\n-                \"Nome de pasta inválido: o segmento '{}' tem espaços nas pontas\",\n-                segment\n-            ));\n-        }\n-        if segment == \".\" || segment == \"..\" {\n-            return Err(format!(\n-                \"Nome de pasta inválido: o segmento '{}' não é permitido\",\n-                segment\n-            ));\n-        }\n-        if segment.contains('.') {\n-            return Err(format!(\n-                \"Nome de pasta inválido: o segmento '{}' contém '.'; use '/' para subpastas\",\n-                segment\n-            ));\n-        }\n-        if segment\n-            .chars()\n-            .any(|c| c.is_control() || c == '\"' || c == '\\\\')\n-        {\n-            return Err(format!(\n-                \"Nome de pasta inválido: o segmento '{}' contém caracteres proibidos\",\n-                segment\n-            ));\n-        }\n-    }\n-    Ok(trimmed.to_string())\n+    Ok(String::new()) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Corpo de `POST /mailboxes` (ticket #221).\n #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\n pub struct CreateMailboxRequest {\n     pub name: String,\n }\n \n",
+    "file": "lauda-types/src/mailbox.rs",
+    "function": {
+      "function_name": "validate_mailbox_name",
+      "return_type": "-> Result<String, String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 82
+        },
+        "start": {
+          "column": 1,
+          "line": 26
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/mailbox.rs:33:5: replace validate_mailbox_name -> Result<String, String> with Ok(String::new())",
+    "package": "lauda-types",
+    "replacement": "Ok(String::new())",
+    "span": {
+      "end": {
+        "column": 28,
+        "line": 81
+      },
+      "start": {
+        "column": 5,
+        "line": 33
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/mailbox.rs\n+++ replace validate_mailbox_name -> Result<String, String> with Ok(\"xyzzy\".into())\n@@ -25,65 +25,17 @@\n \n /// Valida um nome de pasta para criação ou destino de renomeação e devolve\n /// o nome normalizado (após `trim`). Validação na borda (spec #221,\n /// decisão 4): segmentos separados por `/`, sem `.` dentro do segmento\n /// (manteria ambígua a bijeção nome↔diretório Maildir++), sem `\"` nem `\\`\n /// (quebrariam a string do script Sieve), sem caracteres de controle, sem\n /// espaços nas pontas de segmento e sem nomes reservados do sistema.\n pub fn validate_mailbox_name(name: &str) -> Result<String, String> {\n-    let trimmed = name.trim();\n-    if trimmed.is_empty() {\n-        return Err(\"Nome da pasta não pode ser vazio\".to_string());\n-    }\n-    if trimmed.chars().count() > 128 {\n-        return Err(\"Nome da pasta excede 128 caracteres\".to_string());\n-    }\n-    if is_special_mailbox(trimmed) {\n-        return Err(format!(\n-            \"'{}' é um nome reservado do sistema e não pode ser usado\",\n-            trimmed\n-        ));\n-    }\n-    for segment in trimmed.split('/') {\n-        if segment.is_empty() {\n-            return Err(format!(\n-                \"Nome de pasta inválido: '{}' tem um segmento vazio\",\n-                trimmed\n-            ));\n-        }\n-        if segment != segment.trim() {\n-            return Err(format!(\n-                \"Nome de pasta inválido: o segmento '{}' tem espaços nas pontas\",\n-                segment\n-            ));\n-        }\n-        if segment == \".\" || segment == \"..\" {\n-            return Err(format!(\n-                \"Nome de pasta inválido: o segmento '{}' não é permitido\",\n-                segment\n-            ));\n-        }\n-        if segment.contains('.') {\n-            return Err(format!(\n-                \"Nome de pasta inválido: o segmento '{}' contém '.'; use '/' para subpastas\",\n-                segment\n-            ));\n-        }\n-        if segment\n-            .chars()\n-            .any(|c| c.is_control() || c == '\"' || c == '\\\\')\n-        {\n-            return Err(format!(\n-                \"Nome de pasta inválido: o segmento '{}' contém caracteres proibidos\",\n-                segment\n-            ));\n-        }\n-    }\n-    Ok(trimmed.to_string())\n+    Ok(\"xyzzy\".into()) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Corpo de `POST /mailboxes` (ticket #221).\n #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\n pub struct CreateMailboxRequest {\n     pub name: String,\n }\n \n",
+    "file": "lauda-types/src/mailbox.rs",
+    "function": {
+      "function_name": "validate_mailbox_name",
+      "return_type": "-> Result<String, String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 82
+        },
+        "start": {
+          "column": 1,
+          "line": 26
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/mailbox.rs:33:5: replace validate_mailbox_name -> Result<String, String> with Ok(\"xyzzy\".into())",
+    "package": "lauda-types",
+    "replacement": "Ok(\"xyzzy\".into())",
+    "span": {
+      "end": {
+        "column": 28,
+        "line": 81
+      },
+      "start": {
+        "column": 5,
+        "line": 33
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/mailbox.rs\n+++ replace > with == in validate_mailbox_name\n@@ -29,17 +29,17 @@\n /// (manteria ambígua a bijeção nome↔diretório Maildir++), sem `\"` nem `\\`\n /// (quebrariam a string do script Sieve), sem caracteres de controle, sem\n /// espaços nas pontas de segmento e sem nomes reservados do sistema.\n pub fn validate_mailbox_name(name: &str) -> Result<String, String> {\n     let trimmed = name.trim();\n     if trimmed.is_empty() {\n         return Err(\"Nome da pasta não pode ser vazio\".to_string());\n     }\n-    if trimmed.chars().count() > 128 {\n+    if trimmed.chars().count() == /* ~ changed by cargo-mutants ~ */ 128 {\n         return Err(\"Nome da pasta excede 128 caracteres\".to_string());\n     }\n     if is_special_mailbox(trimmed) {\n         return Err(format!(\n             \"'{}' é um nome reservado do sistema e não pode ser usado\",\n             trimmed\n         ));\n     }\n",
+    "file": "lauda-types/src/mailbox.rs",
+    "function": {
+      "function_name": "validate_mailbox_name",
+      "return_type": "-> Result<String, String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 82
+        },
+        "start": {
+          "column": 1,
+          "line": 26
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/mailbox.rs:37:32: replace > with == in validate_mailbox_name",
+    "package": "lauda-types",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 33,
+        "line": 37
+      },
+      "start": {
+        "column": 32,
+        "line": 37
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/mailbox.rs\n+++ replace > with < in validate_mailbox_name\n@@ -29,17 +29,17 @@\n /// (manteria ambígua a bijeção nome↔diretório Maildir++), sem `\"` nem `\\`\n /// (quebrariam a string do script Sieve), sem caracteres de controle, sem\n /// espaços nas pontas de segmento e sem nomes reservados do sistema.\n pub fn validate_mailbox_name(name: &str) -> Result<String, String> {\n     let trimmed = name.trim();\n     if trimmed.is_empty() {\n         return Err(\"Nome da pasta não pode ser vazio\".to_string());\n     }\n-    if trimmed.chars().count() > 128 {\n+    if trimmed.chars().count() < /* ~ changed by cargo-mutants ~ */ 128 {\n         return Err(\"Nome da pasta excede 128 caracteres\".to_string());\n     }\n     if is_special_mailbox(trimmed) {\n         return Err(format!(\n             \"'{}' é um nome reservado do sistema e não pode ser usado\",\n             trimmed\n         ));\n     }\n",
+    "file": "lauda-types/src/mailbox.rs",
+    "function": {
+      "function_name": "validate_mailbox_name",
+      "return_type": "-> Result<String, String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 82
+        },
+        "start": {
+          "column": 1,
+          "line": 26
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/mailbox.rs:37:32: replace > with < in validate_mailbox_name",
+    "package": "lauda-types",
+    "replacement": "<",
+    "span": {
+      "end": {
+        "column": 33,
+        "line": 37
+      },
+      "start": {
+        "column": 32,
+        "line": 37
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/mailbox.rs\n+++ replace > with >= in validate_mailbox_name\n@@ -29,17 +29,17 @@\n /// (manteria ambígua a bijeção nome↔diretório Maildir++), sem `\"` nem `\\`\n /// (quebrariam a string do script Sieve), sem caracteres de controle, sem\n /// espaços nas pontas de segmento e sem nomes reservados do sistema.\n pub fn validate_mailbox_name(name: &str) -> Result<String, String> {\n     let trimmed = name.trim();\n     if trimmed.is_empty() {\n         return Err(\"Nome da pasta não pode ser vazio\".to_string());\n     }\n-    if trimmed.chars().count() > 128 {\n+    if trimmed.chars().count() >= /* ~ changed by cargo-mutants ~ */ 128 {\n         return Err(\"Nome da pasta excede 128 caracteres\".to_string());\n     }\n     if is_special_mailbox(trimmed) {\n         return Err(format!(\n             \"'{}' é um nome reservado do sistema e não pode ser usado\",\n             trimmed\n         ));\n     }\n",
+    "file": "lauda-types/src/mailbox.rs",
+    "function": {
+      "function_name": "validate_mailbox_name",
+      "return_type": "-> Result<String, String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 82
+        },
+        "start": {
+          "column": 1,
+          "line": 26
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/mailbox.rs:37:32: replace > with >= in validate_mailbox_name",
+    "package": "lauda-types",
+    "replacement": ">=",
+    "span": {
+      "end": {
+        "column": 33,
+        "line": 37
+      },
+      "start": {
+        "column": 32,
+        "line": 37
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/mailbox.rs\n+++ replace != with == in validate_mailbox_name\n@@ -45,17 +45,17 @@\n     }\n     for segment in trimmed.split('/') {\n         if segment.is_empty() {\n             return Err(format!(\n                 \"Nome de pasta inválido: '{}' tem um segmento vazio\",\n                 trimmed\n             ));\n         }\n-        if segment != segment.trim() {\n+        if segment == /* ~ changed by cargo-mutants ~ */ segment.trim() {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' tem espaços nas pontas\",\n                 segment\n             ));\n         }\n         if segment == \".\" || segment == \"..\" {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' não é permitido\",\n",
+    "file": "lauda-types/src/mailbox.rs",
+    "function": {
+      "function_name": "validate_mailbox_name",
+      "return_type": "-> Result<String, String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 82
+        },
+        "start": {
+          "column": 1,
+          "line": 26
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/mailbox.rs:53:20: replace != with == in validate_mailbox_name",
+    "package": "lauda-types",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 22,
+        "line": 53
+      },
+      "start": {
+        "column": 20,
+        "line": 53
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/mailbox.rs\n+++ replace || with && in validate_mailbox_name\n@@ -51,17 +51,17 @@\n             ));\n         }\n         if segment != segment.trim() {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' tem espaços nas pontas\",\n                 segment\n             ));\n         }\n-        if segment == \".\" || segment == \"..\" {\n+        if segment == \".\" && /* ~ changed by cargo-mutants ~ */ segment == \"..\" {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' não é permitido\",\n                 segment\n             ));\n         }\n         if segment.contains('.') {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' contém '.'; use '/' para subpastas\",\n",
+    "file": "lauda-types/src/mailbox.rs",
+    "function": {
+      "function_name": "validate_mailbox_name",
+      "return_type": "-> Result<String, String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 82
+        },
+        "start": {
+          "column": 1,
+          "line": 26
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/mailbox.rs:59:27: replace || with && in validate_mailbox_name",
+    "package": "lauda-types",
+    "replacement": "&&",
+    "span": {
+      "end": {
+        "column": 29,
+        "line": 59
+      },
+      "start": {
+        "column": 27,
+        "line": 59
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/mailbox.rs\n+++ replace == with != in validate_mailbox_name\n@@ -51,17 +51,17 @@\n             ));\n         }\n         if segment != segment.trim() {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' tem espaços nas pontas\",\n                 segment\n             ));\n         }\n-        if segment == \".\" || segment == \"..\" {\n+        if segment != /* ~ changed by cargo-mutants ~ */ \".\" || segment == \"..\" {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' não é permitido\",\n                 segment\n             ));\n         }\n         if segment.contains('.') {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' contém '.'; use '/' para subpastas\",\n",
+    "file": "lauda-types/src/mailbox.rs",
+    "function": {
+      "function_name": "validate_mailbox_name",
+      "return_type": "-> Result<String, String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 82
+        },
+        "start": {
+          "column": 1,
+          "line": 26
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/mailbox.rs:59:20: replace == with != in validate_mailbox_name",
+    "package": "lauda-types",
+    "replacement": "!=",
+    "span": {
+      "end": {
+        "column": 22,
+        "line": 59
+      },
+      "start": {
+        "column": 20,
+        "line": 59
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/mailbox.rs\n+++ replace == with != in validate_mailbox_name\n@@ -51,17 +51,17 @@\n             ));\n         }\n         if segment != segment.trim() {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' tem espaços nas pontas\",\n                 segment\n             ));\n         }\n-        if segment == \".\" || segment == \"..\" {\n+        if segment == \".\" || segment != /* ~ changed by cargo-mutants ~ */ \"..\" {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' não é permitido\",\n                 segment\n             ));\n         }\n         if segment.contains('.') {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' contém '.'; use '/' para subpastas\",\n",
+    "file": "lauda-types/src/mailbox.rs",
+    "function": {
+      "function_name": "validate_mailbox_name",
+      "return_type": "-> Result<String, String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 82
+        },
+        "start": {
+          "column": 1,
+          "line": 26
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/mailbox.rs:59:38: replace == with != in validate_mailbox_name",
+    "package": "lauda-types",
+    "replacement": "!=",
+    "span": {
+      "end": {
+        "column": 40,
+        "line": 59
+      },
+      "start": {
+        "column": 38,
+        "line": 59
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/mailbox.rs\n+++ replace || with && in validate_mailbox_name\n@@ -65,17 +65,17 @@\n         if segment.contains('.') {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' contém '.'; use '/' para subpastas\",\n                 segment\n             ));\n         }\n         if segment\n             .chars()\n-            .any(|c| c.is_control() || c == '\"' || c == '\\\\')\n+            .any(|c| c.is_control() || c == '\"' && /* ~ changed by cargo-mutants ~ */ c == '\\\\')\n         {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' contém caracteres proibidos\",\n                 segment\n             ));\n         }\n     }\n     Ok(trimmed.to_string())\n",
+    "file": "lauda-types/src/mailbox.rs",
+    "function": {
+      "function_name": "validate_mailbox_name",
+      "return_type": "-> Result<String, String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 82
+        },
+        "start": {
+          "column": 1,
+          "line": 26
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/mailbox.rs:73:49: replace || with && in validate_mailbox_name",
+    "package": "lauda-types",
+    "replacement": "&&",
+    "span": {
+      "end": {
+        "column": 51,
+        "line": 73
+      },
+      "start": {
+        "column": 49,
+        "line": 73
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/mailbox.rs\n+++ replace || with && in validate_mailbox_name\n@@ -65,17 +65,17 @@\n         if segment.contains('.') {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' contém '.'; use '/' para subpastas\",\n                 segment\n             ));\n         }\n         if segment\n             .chars()\n-            .any(|c| c.is_control() || c == '\"' || c == '\\\\')\n+            .any(|c| c.is_control() && /* ~ changed by cargo-mutants ~ */ c == '\"' || c == '\\\\')\n         {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' contém caracteres proibidos\",\n                 segment\n             ));\n         }\n     }\n     Ok(trimmed.to_string())\n",
+    "file": "lauda-types/src/mailbox.rs",
+    "function": {
+      "function_name": "validate_mailbox_name",
+      "return_type": "-> Result<String, String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 82
+        },
+        "start": {
+          "column": 1,
+          "line": 26
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/mailbox.rs:73:37: replace || with && in validate_mailbox_name",
+    "package": "lauda-types",
+    "replacement": "&&",
+    "span": {
+      "end": {
+        "column": 39,
+        "line": 73
+      },
+      "start": {
+        "column": 37,
+        "line": 73
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/mailbox.rs\n+++ replace == with != in validate_mailbox_name\n@@ -65,17 +65,17 @@\n         if segment.contains('.') {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' contém '.'; use '/' para subpastas\",\n                 segment\n             ));\n         }\n         if segment\n             .chars()\n-            .any(|c| c.is_control() || c == '\"' || c == '\\\\')\n+            .any(|c| c.is_control() || c != /* ~ changed by cargo-mutants ~ */ '\"' || c == '\\\\')\n         {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' contém caracteres proibidos\",\n                 segment\n             ));\n         }\n     }\n     Ok(trimmed.to_string())\n",
+    "file": "lauda-types/src/mailbox.rs",
+    "function": {
+      "function_name": "validate_mailbox_name",
+      "return_type": "-> Result<String, String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 82
+        },
+        "start": {
+          "column": 1,
+          "line": 26
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/mailbox.rs:73:42: replace == with != in validate_mailbox_name",
+    "package": "lauda-types",
+    "replacement": "!=",
+    "span": {
+      "end": {
+        "column": 44,
+        "line": 73
+      },
+      "start": {
+        "column": 42,
+        "line": 73
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/mailbox.rs\n+++ replace == with != in validate_mailbox_name\n@@ -65,17 +65,17 @@\n         if segment.contains('.') {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' contém '.'; use '/' para subpastas\",\n                 segment\n             ));\n         }\n         if segment\n             .chars()\n-            .any(|c| c.is_control() || c == '\"' || c == '\\\\')\n+            .any(|c| c.is_control() || c == '\"' || c != /* ~ changed by cargo-mutants ~ */ '\\\\')\n         {\n             return Err(format!(\n                 \"Nome de pasta inválido: o segmento '{}' contém caracteres proibidos\",\n                 segment\n             ));\n         }\n     }\n     Ok(trimmed.to_string())\n",
+    "file": "lauda-types/src/mailbox.rs",
+    "function": {
+      "function_name": "validate_mailbox_name",
+      "return_type": "-> Result<String, String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 82
+        },
+        "start": {
+          "column": 1,
+          "line": 26
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/mailbox.rs:73:54: replace == with != in validate_mailbox_name",
+    "package": "lauda-types",
+    "replacement": "!=",
+    "span": {
+      "end": {
+        "column": 56,
+        "line": 73
+      },
+      "start": {
+        "column": 54,
+        "line": 73
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace sieve_rule_marker -> Option<Option<String>> with None\n@@ -245,23 +245,17 @@\n }\n \n /// Nome da regra dona da linha corrente ao varrer um script: marcadores\n /// `# rule:[Nome]` abrem uma regra; `# disabled-rule:[Nome]` **fecha** o\n /// contexto (na forma gerada por `generate_sieve_script`, regra\n /// desabilitada é só o comentário, sem corpo — um `fileinto` depois dele\n /// não pertence à regra desabilitada).\n fn sieve_rule_marker(line: &str) -> Option<Option<String>> {\n-    if line.starts_with(\"# rule:[\") && line.ends_with(']') {\n-        Some(Some(line[8..line.len() - 1].to_string()))\n-    } else if line.starts_with(\"# disabled-rule:[\") {\n-        Some(None)\n-    } else {\n-        None\n-    }\n+    None /* ~ changed by cargo-mutants ~ */\n }\n \n /// Um `fileinto` referencia `folder` quando o alvo é a pasta exata ou uma\n /// subpasta dela (`folder/...`). Semelhança textual sem a fronteira `/`\n /// não casa.\n fn fileinto_target_matches(target: &str, folder: &str) -> bool {\n     target == folder\n         || target\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "sieve_rule_marker",
+      "return_type": "-> Option<Option<String>>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 260
+        },
+        "start": {
+          "column": 1,
+          "line": 247
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/sieve.rs:253:5: replace sieve_rule_marker -> Option<Option<String>> with None",
+    "package": "lauda-types",
+    "replacement": "None",
+    "span": {
+      "end": {
+        "column": 6,
+        "line": 259
+      },
+      "start": {
+        "column": 5,
+        "line": 253
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace sieve_rule_marker -> Option<Option<String>> with Some(None)\n@@ -245,23 +245,17 @@\n }\n \n /// Nome da regra dona da linha corrente ao varrer um script: marcadores\n /// `# rule:[Nome]` abrem uma regra; `# disabled-rule:[Nome]` **fecha** o\n /// contexto (na forma gerada por `generate_sieve_script`, regra\n /// desabilitada é só o comentário, sem corpo — um `fileinto` depois dele\n /// não pertence à regra desabilitada).\n fn sieve_rule_marker(line: &str) -> Option<Option<String>> {\n-    if line.starts_with(\"# rule:[\") && line.ends_with(']') {\n-        Some(Some(line[8..line.len() - 1].to_string()))\n-    } else if line.starts_with(\"# disabled-rule:[\") {\n-        Some(None)\n-    } else {\n-        None\n-    }\n+    Some(None) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Um `fileinto` referencia `folder` quando o alvo é a pasta exata ou uma\n /// subpasta dela (`folder/...`). Semelhança textual sem a fronteira `/`\n /// não casa.\n fn fileinto_target_matches(target: &str, folder: &str) -> bool {\n     target == folder\n         || target\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "sieve_rule_marker",
+      "return_type": "-> Option<Option<String>>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 260
+        },
+        "start": {
+          "column": 1,
+          "line": 247
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/sieve.rs:253:5: replace sieve_rule_marker -> Option<Option<String>> with Some(None)",
+    "package": "lauda-types",
+    "replacement": "Some(None)",
+    "span": {
+      "end": {
+        "column": 6,
+        "line": 259
+      },
+      "start": {
+        "column": 5,
+        "line": 253
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace sieve_rule_marker -> Option<Option<String>> with Some(Some(String::new()))\n@@ -245,23 +245,17 @@\n }\n \n /// Nome da regra dona da linha corrente ao varrer um script: marcadores\n /// `# rule:[Nome]` abrem uma regra; `# disabled-rule:[Nome]` **fecha** o\n /// contexto (na forma gerada por `generate_sieve_script`, regra\n /// desabilitada é só o comentário, sem corpo — um `fileinto` depois dele\n /// não pertence à regra desabilitada).\n fn sieve_rule_marker(line: &str) -> Option<Option<String>> {\n-    if line.starts_with(\"# rule:[\") && line.ends_with(']') {\n-        Some(Some(line[8..line.len() - 1].to_string()))\n-    } else if line.starts_with(\"# disabled-rule:[\") {\n-        Some(None)\n-    } else {\n-        None\n-    }\n+    Some(Some(String::new())) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Um `fileinto` referencia `folder` quando o alvo é a pasta exata ou uma\n /// subpasta dela (`folder/...`). Semelhança textual sem a fronteira `/`\n /// não casa.\n fn fileinto_target_matches(target: &str, folder: &str) -> bool {\n     target == folder\n         || target\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "sieve_rule_marker",
+      "return_type": "-> Option<Option<String>>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 260
+        },
+        "start": {
+          "column": 1,
+          "line": 247
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/sieve.rs:253:5: replace sieve_rule_marker -> Option<Option<String>> with Some(Some(String::new()))",
+    "package": "lauda-types",
+    "replacement": "Some(Some(String::new()))",
+    "span": {
+      "end": {
+        "column": 6,
+        "line": 259
+      },
+      "start": {
+        "column": 5,
+        "line": 253
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace sieve_rule_marker -> Option<Option<String>> with Some(Some(\"xyzzy\".into()))\n@@ -245,23 +245,17 @@\n }\n \n /// Nome da regra dona da linha corrente ao varrer um script: marcadores\n /// `# rule:[Nome]` abrem uma regra; `# disabled-rule:[Nome]` **fecha** o\n /// contexto (na forma gerada por `generate_sieve_script`, regra\n /// desabilitada é só o comentário, sem corpo — um `fileinto` depois dele\n /// não pertence à regra desabilitada).\n fn sieve_rule_marker(line: &str) -> Option<Option<String>> {\n-    if line.starts_with(\"# rule:[\") && line.ends_with(']') {\n-        Some(Some(line[8..line.len() - 1].to_string()))\n-    } else if line.starts_with(\"# disabled-rule:[\") {\n-        Some(None)\n-    } else {\n-        None\n-    }\n+    Some(Some(\"xyzzy\".into())) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Um `fileinto` referencia `folder` quando o alvo é a pasta exata ou uma\n /// subpasta dela (`folder/...`). Semelhança textual sem a fronteira `/`\n /// não casa.\n fn fileinto_target_matches(target: &str, folder: &str) -> bool {\n     target == folder\n         || target\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "sieve_rule_marker",
+      "return_type": "-> Option<Option<String>>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 260
+        },
+        "start": {
+          "column": 1,
+          "line": 247
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/sieve.rs:253:5: replace sieve_rule_marker -> Option<Option<String>> with Some(Some(\"xyzzy\".into()))",
+    "package": "lauda-types",
+    "replacement": "Some(Some(\"xyzzy\".into()))",
+    "span": {
+      "end": {
+        "column": 6,
+        "line": 259
+      },
+      "start": {
+        "column": 5,
+        "line": 253
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace && with || in sieve_rule_marker\n@@ -245,17 +245,17 @@\n }\n \n /// Nome da regra dona da linha corrente ao varrer um script: marcadores\n /// `# rule:[Nome]` abrem uma regra; `# disabled-rule:[Nome]` **fecha** o\n /// contexto (na forma gerada por `generate_sieve_script`, regra\n /// desabilitada é só o comentário, sem corpo — um `fileinto` depois dele\n /// não pertence à regra desabilitada).\n fn sieve_rule_marker(line: &str) -> Option<Option<String>> {\n-    if line.starts_with(\"# rule:[\") && line.ends_with(']') {\n+    if line.starts_with(\"# rule:[\") || /* ~ changed by cargo-mutants ~ */ line.ends_with(']') {\n         Some(Some(line[8..line.len() - 1].to_string()))\n     } else if line.starts_with(\"# disabled-rule:[\") {\n         Some(None)\n     } else {\n         None\n     }\n }\n \n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "sieve_rule_marker",
+      "return_type": "-> Option<Option<String>>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 260
+        },
+        "start": {
+          "column": 1,
+          "line": 247
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/sieve.rs:253:37: replace && with || in sieve_rule_marker",
+    "package": "lauda-types",
+    "replacement": "||",
+    "span": {
+      "end": {
+        "column": 39,
+        "line": 253
+      },
+      "start": {
+        "column": 37,
+        "line": 253
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace - with + in sieve_rule_marker\n@@ -246,17 +246,17 @@\n \n /// Nome da regra dona da linha corrente ao varrer um script: marcadores\n /// `# rule:[Nome]` abrem uma regra; `# disabled-rule:[Nome]` **fecha** o\n /// contexto (na forma gerada por `generate_sieve_script`, regra\n /// desabilitada é só o comentário, sem corpo — um `fileinto` depois dele\n /// não pertence à regra desabilitada).\n fn sieve_rule_marker(line: &str) -> Option<Option<String>> {\n     if line.starts_with(\"# rule:[\") && line.ends_with(']') {\n-        Some(Some(line[8..line.len() - 1].to_string()))\n+        Some(Some(line[8..line.len() + /* ~ changed by cargo-mutants ~ */ 1].to_string()))\n     } else if line.starts_with(\"# disabled-rule:[\") {\n         Some(None)\n     } else {\n         None\n     }\n }\n \n /// Um `fileinto` referencia `folder` quando o alvo é a pasta exata ou uma\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "sieve_rule_marker",
+      "return_type": "-> Option<Option<String>>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 260
+        },
+        "start": {
+          "column": 1,
+          "line": 247
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/sieve.rs:254:38: replace - with + in sieve_rule_marker",
+    "package": "lauda-types",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 39,
+        "line": 254
+      },
+      "start": {
+        "column": 38,
+        "line": 254
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace - with / in sieve_rule_marker\n@@ -246,17 +246,17 @@\n \n /// Nome da regra dona da linha corrente ao varrer um script: marcadores\n /// `# rule:[Nome]` abrem uma regra; `# disabled-rule:[Nome]` **fecha** o\n /// contexto (na forma gerada por `generate_sieve_script`, regra\n /// desabilitada é só o comentário, sem corpo — um `fileinto` depois dele\n /// não pertence à regra desabilitada).\n fn sieve_rule_marker(line: &str) -> Option<Option<String>> {\n     if line.starts_with(\"# rule:[\") && line.ends_with(']') {\n-        Some(Some(line[8..line.len() - 1].to_string()))\n+        Some(Some(line[8..line.len() / /* ~ changed by cargo-mutants ~ */ 1].to_string()))\n     } else if line.starts_with(\"# disabled-rule:[\") {\n         Some(None)\n     } else {\n         None\n     }\n }\n \n /// Um `fileinto` referencia `folder` quando o alvo é a pasta exata ou uma\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "sieve_rule_marker",
+      "return_type": "-> Option<Option<String>>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 260
+        },
+        "start": {
+          "column": 1,
+          "line": 247
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/sieve.rs:254:38: replace - with / in sieve_rule_marker",
+    "package": "lauda-types",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 39,
+        "line": 254
+      },
+      "start": {
+        "column": 38,
+        "line": 254
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace fileinto_target_matches -> bool with true\n@@ -258,20 +258,17 @@\n         None\n     }\n }\n \n /// Um `fileinto` referencia `folder` quando o alvo é a pasta exata ou uma\n /// subpasta dela (`folder/...`). Semelhança textual sem a fronteira `/`\n /// não casa.\n fn fileinto_target_matches(target: &str, folder: &str) -> bool {\n-    target == folder\n-        || target\n-            .strip_prefix(folder)\n-            .is_some_and(|rest| rest.starts_with('/'))\n+    true /* ~ changed by cargo-mutants ~ */\n }\n \n /// Nomes das regras cujo `fileinto` referencia `folder` (exata ou como\n /// prefixo de subpasta), na ordem do script, sem repetir. `fileinto` fora\n /// de bloco de regra é atribuído a `\"(script manual)\"`. Usado na exclusão\n /// de pasta (ticket #221): regra apontando pra pasta morta nunca passa em\n /// silêncio.\n pub fn fileinto_references(script: &str, folder: &str) -> Vec<String> {\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "fileinto_target_matches",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 270
+        },
+        "start": {
+          "column": 1,
+          "line": 262
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/sieve.rs:266:5: replace fileinto_target_matches -> bool with true",
+    "package": "lauda-types",
+    "replacement": "true",
+    "span": {
+      "end": {
+        "column": 55,
+        "line": 269
+      },
+      "start": {
+        "column": 5,
+        "line": 266
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace fileinto_target_matches -> bool with false\n@@ -258,20 +258,17 @@\n         None\n     }\n }\n \n /// Um `fileinto` referencia `folder` quando o alvo é a pasta exata ou uma\n /// subpasta dela (`folder/...`). Semelhança textual sem a fronteira `/`\n /// não casa.\n fn fileinto_target_matches(target: &str, folder: &str) -> bool {\n-    target == folder\n-        || target\n-            .strip_prefix(folder)\n-            .is_some_and(|rest| rest.starts_with('/'))\n+    false /* ~ changed by cargo-mutants ~ */\n }\n \n /// Nomes das regras cujo `fileinto` referencia `folder` (exata ou como\n /// prefixo de subpasta), na ordem do script, sem repetir. `fileinto` fora\n /// de bloco de regra é atribuído a `\"(script manual)\"`. Usado na exclusão\n /// de pasta (ticket #221): regra apontando pra pasta morta nunca passa em\n /// silêncio.\n pub fn fileinto_references(script: &str, folder: &str) -> Vec<String> {\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "fileinto_target_matches",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 270
+        },
+        "start": {
+          "column": 1,
+          "line": 262
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/sieve.rs:266:5: replace fileinto_target_matches -> bool with false",
+    "package": "lauda-types",
+    "replacement": "false",
+    "span": {
+      "end": {
+        "column": 55,
+        "line": 269
+      },
+      "start": {
+        "column": 5,
+        "line": 266
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace || with && in fileinto_target_matches\n@@ -259,17 +259,17 @@\n     }\n }\n \n /// Um `fileinto` referencia `folder` quando o alvo é a pasta exata ou uma\n /// subpasta dela (`folder/...`). Semelhança textual sem a fronteira `/`\n /// não casa.\n fn fileinto_target_matches(target: &str, folder: &str) -> bool {\n     target == folder\n-        || target\n+        && /* ~ changed by cargo-mutants ~ */ target\n             .strip_prefix(folder)\n             .is_some_and(|rest| rest.starts_with('/'))\n }\n \n /// Nomes das regras cujo `fileinto` referencia `folder` (exata ou como\n /// prefixo de subpasta), na ordem do script, sem repetir. `fileinto` fora\n /// de bloco de regra é atribuído a `\"(script manual)\"`. Usado na exclusão\n /// de pasta (ticket #221): regra apontando pra pasta morta nunca passa em\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "fileinto_target_matches",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 270
+        },
+        "start": {
+          "column": 1,
+          "line": 262
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/sieve.rs:267:9: replace || with && in fileinto_target_matches",
+    "package": "lauda-types",
+    "replacement": "&&",
+    "span": {
+      "end": {
+        "column": 11,
+        "line": 267
+      },
+      "start": {
+        "column": 9,
+        "line": 267
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace == with != in fileinto_target_matches\n@@ -258,17 +258,17 @@\n         None\n     }\n }\n \n /// Um `fileinto` referencia `folder` quando o alvo é a pasta exata ou uma\n /// subpasta dela (`folder/...`). Semelhança textual sem a fronteira `/`\n /// não casa.\n fn fileinto_target_matches(target: &str, folder: &str) -> bool {\n-    target == folder\n+    target != /* ~ changed by cargo-mutants ~ */ folder\n         || target\n             .strip_prefix(folder)\n             .is_some_and(|rest| rest.starts_with('/'))\n }\n \n /// Nomes das regras cujo `fileinto` referencia `folder` (exata ou como\n /// prefixo de subpasta), na ordem do script, sem repetir. `fileinto` fora\n /// de bloco de regra é atribuído a `\"(script manual)\"`. Usado na exclusão\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "fileinto_target_matches",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 270
+        },
+        "start": {
+          "column": 1,
+          "line": 262
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/sieve.rs:266:12: replace == with != in fileinto_target_matches",
+    "package": "lauda-types",
+    "replacement": "!=",
+    "span": {
+      "end": {
+        "column": 14,
+        "line": 266
+      },
+      "start": {
+        "column": 12,
+        "line": 266
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace fileinto_references -> Vec<String> with vec![]\n@@ -270,37 +270,17 @@\n }\n \n /// Nomes das regras cujo `fileinto` referencia `folder` (exata ou como\n /// prefixo de subpasta), na ordem do script, sem repetir. `fileinto` fora\n /// de bloco de regra é atribuído a `\"(script manual)\"`. Usado na exclusão\n /// de pasta (ticket #221): regra apontando pra pasta morta nunca passa em\n /// silêncio.\n pub fn fileinto_references(script: &str, folder: &str) -> Vec<String> {\n-    let mut refs: Vec<String> = Vec::new();\n-    let mut current: Option<String> = None;\n-    for raw_line in script.lines() {\n-        let line = raw_line.trim();\n-        if let Some(marker) = sieve_rule_marker(line) {\n-            current = marker;\n-            continue;\n-        }\n-        if line.starts_with(\"fileinto\")\n-            && let Some(target) = extract_quoted_value(line)\n-            && fileinto_target_matches(&target, folder)\n-        {\n-            let name = current\n-                .clone()\n-                .unwrap_or_else(|| \"(script manual)\".to_string());\n-            if !refs.contains(&name) {\n-                refs.push(name);\n-            }\n-        }\n-    }\n-    refs\n+    vec![] /* ~ changed by cargo-mutants ~ */\n }\n \n /// Reescreve os `fileinto` que referenciam `old` (exata ou prefixo de\n /// subpasta) para `new`, devolvendo o novo script e os nomes das regras\n /// tocadas. Reescrita **textual mínima** (ticket #221, decisão 6): só as\n /// linhas `fileinto` mudam; o resto do script — comentários, regras\n /// desabilitadas, edições manuais — fica byte a byte. A substituição\n /// dentro das aspas é segura porque nomes de pasta válidos não contêm\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "fileinto_references",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 299
+        },
+        "start": {
+          "column": 1,
+          "line": 272
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/sieve.rs:278:5: replace fileinto_references -> Vec<String> with vec![]",
+    "package": "lauda-types",
+    "replacement": "vec![]",
+    "span": {
+      "end": {
+        "column": 9,
+        "line": 298
+      },
+      "start": {
+        "column": 5,
+        "line": 278
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace fileinto_references -> Vec<String> with vec![String::new()]\n@@ -270,37 +270,17 @@\n }\n \n /// Nomes das regras cujo `fileinto` referencia `folder` (exata ou como\n /// prefixo de subpasta), na ordem do script, sem repetir. `fileinto` fora\n /// de bloco de regra é atribuído a `\"(script manual)\"`. Usado na exclusão\n /// de pasta (ticket #221): regra apontando pra pasta morta nunca passa em\n /// silêncio.\n pub fn fileinto_references(script: &str, folder: &str) -> Vec<String> {\n-    let mut refs: Vec<String> = Vec::new();\n-    let mut current: Option<String> = None;\n-    for raw_line in script.lines() {\n-        let line = raw_line.trim();\n-        if let Some(marker) = sieve_rule_marker(line) {\n-            current = marker;\n-            continue;\n-        }\n-        if line.starts_with(\"fileinto\")\n-            && let Some(target) = extract_quoted_value(line)\n-            && fileinto_target_matches(&target, folder)\n-        {\n-            let name = current\n-                .clone()\n-                .unwrap_or_else(|| \"(script manual)\".to_string());\n-            if !refs.contains(&name) {\n-                refs.push(name);\n-            }\n-        }\n-    }\n-    refs\n+    vec![String::new()] /* ~ changed by cargo-mutants ~ */\n }\n \n /// Reescreve os `fileinto` que referenciam `old` (exata ou prefixo de\n /// subpasta) para `new`, devolvendo o novo script e os nomes das regras\n /// tocadas. Reescrita **textual mínima** (ticket #221, decisão 6): só as\n /// linhas `fileinto` mudam; o resto do script — comentários, regras\n /// desabilitadas, edições manuais — fica byte a byte. A substituição\n /// dentro das aspas é segura porque nomes de pasta válidos não contêm\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "fileinto_references",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 299
+        },
+        "start": {
+          "column": 1,
+          "line": 272
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/sieve.rs:278:5: replace fileinto_references -> Vec<String> with vec![String::new()]",
+    "package": "lauda-types",
+    "replacement": "vec![String::new()]",
+    "span": {
+      "end": {
+        "column": 9,
+        "line": 298
+      },
+      "start": {
+        "column": 5,
+        "line": 278
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace fileinto_references -> Vec<String> with vec![\"xyzzy\".into()]\n@@ -270,37 +270,17 @@\n }\n \n /// Nomes das regras cujo `fileinto` referencia `folder` (exata ou como\n /// prefixo de subpasta), na ordem do script, sem repetir. `fileinto` fora\n /// de bloco de regra é atribuído a `\"(script manual)\"`. Usado na exclusão\n /// de pasta (ticket #221): regra apontando pra pasta morta nunca passa em\n /// silêncio.\n pub fn fileinto_references(script: &str, folder: &str) -> Vec<String> {\n-    let mut refs: Vec<String> = Vec::new();\n-    let mut current: Option<String> = None;\n-    for raw_line in script.lines() {\n-        let line = raw_line.trim();\n-        if let Some(marker) = sieve_rule_marker(line) {\n-            current = marker;\n-            continue;\n-        }\n-        if line.starts_with(\"fileinto\")\n-            && let Some(target) = extract_quoted_value(line)\n-            && fileinto_target_matches(&target, folder)\n-        {\n-            let name = current\n-                .clone()\n-                .unwrap_or_else(|| \"(script manual)\".to_string());\n-            if !refs.contains(&name) {\n-                refs.push(name);\n-            }\n-        }\n-    }\n-    refs\n+    vec![\"xyzzy\".into()] /* ~ changed by cargo-mutants ~ */\n }\n \n /// Reescreve os `fileinto` que referenciam `old` (exata ou prefixo de\n /// subpasta) para `new`, devolvendo o novo script e os nomes das regras\n /// tocadas. Reescrita **textual mínima** (ticket #221, decisão 6): só as\n /// linhas `fileinto` mudam; o resto do script — comentários, regras\n /// desabilitadas, edições manuais — fica byte a byte. A substituição\n /// dentro das aspas é segura porque nomes de pasta válidos não contêm\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "fileinto_references",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 299
+        },
+        "start": {
+          "column": 1,
+          "line": 272
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/sieve.rs:278:5: replace fileinto_references -> Vec<String> with vec![\"xyzzy\".into()]",
+    "package": "lauda-types",
+    "replacement": "vec![\"xyzzy\".into()]",
+    "span": {
+      "end": {
+        "column": 9,
+        "line": 298
+      },
+      "start": {
+        "column": 5,
+        "line": 278
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace && with || in fileinto_references\n@@ -280,17 +280,17 @@\n     for raw_line in script.lines() {\n         let line = raw_line.trim();\n         if let Some(marker) = sieve_rule_marker(line) {\n             current = marker;\n             continue;\n         }\n         if line.starts_with(\"fileinto\")\n             && let Some(target) = extract_quoted_value(line)\n-            && fileinto_target_matches(&target, folder)\n+            || /* ~ changed by cargo-mutants ~ */ fileinto_target_matches(&target, folder)\n         {\n             let name = current\n                 .clone()\n                 .unwrap_or_else(|| \"(script manual)\".to_string());\n             if !refs.contains(&name) {\n                 refs.push(name);\n             }\n         }\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "fileinto_references",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 299
+        },
+        "start": {
+          "column": 1,
+          "line": 272
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/sieve.rs:288:13: replace && with || in fileinto_references",
+    "package": "lauda-types",
+    "replacement": "||",
+    "span": {
+      "end": {
+        "column": 15,
+        "line": 288
+      },
+      "start": {
+        "column": 13,
+        "line": 288
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace && with || in fileinto_references\n@@ -279,17 +279,17 @@\n     let mut current: Option<String> = None;\n     for raw_line in script.lines() {\n         let line = raw_line.trim();\n         if let Some(marker) = sieve_rule_marker(line) {\n             current = marker;\n             continue;\n         }\n         if line.starts_with(\"fileinto\")\n-            && let Some(target) = extract_quoted_value(line)\n+            || /* ~ changed by cargo-mutants ~ */ let Some(target) = extract_quoted_value(line)\n             && fileinto_target_matches(&target, folder)\n         {\n             let name = current\n                 .clone()\n                 .unwrap_or_else(|| \"(script manual)\".to_string());\n             if !refs.contains(&name) {\n                 refs.push(name);\n             }\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "fileinto_references",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 299
+        },
+        "start": {
+          "column": 1,
+          "line": 272
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/sieve.rs:287:13: replace && with || in fileinto_references",
+    "package": "lauda-types",
+    "replacement": "||",
+    "span": {
+      "end": {
+        "column": 15,
+        "line": 287
+      },
+      "start": {
+        "column": 13,
+        "line": 287
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ delete ! in fileinto_references\n@@ -285,17 +285,17 @@\n         }\n         if line.starts_with(\"fileinto\")\n             && let Some(target) = extract_quoted_value(line)\n             && fileinto_target_matches(&target, folder)\n         {\n             let name = current\n                 .clone()\n                 .unwrap_or_else(|| \"(script manual)\".to_string());\n-            if !refs.contains(&name) {\n+            if  /* ~ changed by cargo-mutants ~ */refs.contains(&name) {\n                 refs.push(name);\n             }\n         }\n     }\n     refs\n }\n \n /// Reescreve os `fileinto` que referenciam `old` (exata ou prefixo de\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "fileinto_references",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 299
+        },
+        "start": {
+          "column": 1,
+          "line": 272
+        }
+      }
+    },
+    "genre": "UnaryOperator",
+    "name": "lauda-types/src/sieve.rs:293:16: delete ! in fileinto_references",
+    "package": "lauda-types",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 17,
+        "line": 293
+      },
+      "start": {
+        "column": 16,
+        "line": 293
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace rename_fileinto_references -> (String, Vec<String>) with (String::new(), vec![])\n@@ -301,55 +301,17 @@\n /// Reescreve os `fileinto` que referenciam `old` (exata ou prefixo de\n /// subpasta) para `new`, devolvendo o novo script e os nomes das regras\n /// tocadas. Reescrita **textual mínima** (ticket #221, decisão 6): só as\n /// linhas `fileinto` mudam; o resto do script — comentários, regras\n /// desabilitadas, edições manuais — fica byte a byte. A substituição\n /// dentro das aspas é segura porque nomes de pasta válidos não contêm\n /// `\"` nem `\\` (`validate_mailbox_name`).\n pub fn rename_fileinto_references(script: &str, old: &str, new: &str) -> (String, Vec<String>) {\n-    let mut updated: Vec<String> = Vec::new();\n-    let mut current: Option<String> = None;\n-    let mut out = String::with_capacity(script.len());\n-    for chunk in script.split_inclusive('\\n') {\n-        let line = chunk.trim_end_matches(['\\r', '\\n']);\n-        let trimmed = line.trim();\n-        if let Some(marker) = sieve_rule_marker(trimmed) {\n-            current = marker;\n-            out.push_str(chunk);\n-            continue;\n-        }\n-        let mut replaced: Option<String> = None;\n-        if trimmed.starts_with(\"fileinto\")\n-            && let Some(target) = extract_quoted_value(trimmed)\n-            && fileinto_target_matches(&target, old)\n-        {\n-            let new_target = if target == old {\n-                new.to_string()\n-            } else {\n-                format!(\"{}{}\", new, &target[old.len()..])\n-            };\n-            let needle = format!(\"\\\"{}\\\"\", target);\n-            let candidate = chunk.replacen(&needle, &format!(\"\\\"{}\\\"\", new_target), 1);\n-            if candidate != chunk {\n-                replaced = Some(candidate);\n-                let name = current\n-                    .clone()\n-                    .unwrap_or_else(|| \"(script manual)\".to_string());\n-                if !updated.contains(&name) {\n-                    updated.push(name);\n-                }\n-            }\n-        }\n-        match replaced {\n-            Some(text) => out.push_str(&text),\n-            None => out.push_str(chunk),\n-        }\n-    }\n-    (out, updated)\n+    (String::new(), vec![]) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Infere regra preditiva inteligente a partir de um envelope de mensagem.\n pub fn predict_rule_from_envelope(env: &MessageEnvelope) -> SieveRule {\n     // 1. Verificar prefixo entre colchetes no assunto (ex: \"[lauda-dev]\")\n     let trimmed_subject = env.subject.trim();\n     if trimmed_subject.starts_with('[')\n         && let Some(closing_idx) = trimmed_subject.find(']')\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "rename_fileinto_references",
+      "return_type": "-> (String, Vec<String>)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 348
+        },
+        "start": {
+          "column": 1,
+          "line": 301
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with (String::new(), vec![])",
+    "package": "lauda-types",
+    "replacement": "(String::new(), vec![])",
+    "span": {
+      "end": {
+        "column": 19,
+        "line": 347
+      },
+      "start": {
+        "column": 5,
+        "line": 309
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace rename_fileinto_references -> (String, Vec<String>) with (String::new(), vec![String::new()])\n@@ -301,55 +301,17 @@\n /// Reescreve os `fileinto` que referenciam `old` (exata ou prefixo de\n /// subpasta) para `new`, devolvendo o novo script e os nomes das regras\n /// tocadas. Reescrita **textual mínima** (ticket #221, decisão 6): só as\n /// linhas `fileinto` mudam; o resto do script — comentários, regras\n /// desabilitadas, edições manuais — fica byte a byte. A substituição\n /// dentro das aspas é segura porque nomes de pasta válidos não contêm\n /// `\"` nem `\\` (`validate_mailbox_name`).\n pub fn rename_fileinto_references(script: &str, old: &str, new: &str) -> (String, Vec<String>) {\n-    let mut updated: Vec<String> = Vec::new();\n-    let mut current: Option<String> = None;\n-    let mut out = String::with_capacity(script.len());\n-    for chunk in script.split_inclusive('\\n') {\n-        let line = chunk.trim_end_matches(['\\r', '\\n']);\n-        let trimmed = line.trim();\n-        if let Some(marker) = sieve_rule_marker(trimmed) {\n-            current = marker;\n-            out.push_str(chunk);\n-            continue;\n-        }\n-        let mut replaced: Option<String> = None;\n-        if trimmed.starts_with(\"fileinto\")\n-            && let Some(target) = extract_quoted_value(trimmed)\n-            && fileinto_target_matches(&target, old)\n-        {\n-            let new_target = if target == old {\n-                new.to_string()\n-            } else {\n-                format!(\"{}{}\", new, &target[old.len()..])\n-            };\n-            let needle = format!(\"\\\"{}\\\"\", target);\n-            let candidate = chunk.replacen(&needle, &format!(\"\\\"{}\\\"\", new_target), 1);\n-            if candidate != chunk {\n-                replaced = Some(candidate);\n-                let name = current\n-                    .clone()\n-                    .unwrap_or_else(|| \"(script manual)\".to_string());\n-                if !updated.contains(&name) {\n-                    updated.push(name);\n-                }\n-            }\n-        }\n-        match replaced {\n-            Some(text) => out.push_str(&text),\n-            None => out.push_str(chunk),\n-        }\n-    }\n-    (out, updated)\n+    (String::new(), vec![String::new()]) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Infere regra preditiva inteligente a partir de um envelope de mensagem.\n pub fn predict_rule_from_envelope(env: &MessageEnvelope) -> SieveRule {\n     // 1. Verificar prefixo entre colchetes no assunto (ex: \"[lauda-dev]\")\n     let trimmed_subject = env.subject.trim();\n     if trimmed_subject.starts_with('[')\n         && let Some(closing_idx) = trimmed_subject.find(']')\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "rename_fileinto_references",
+      "return_type": "-> (String, Vec<String>)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 348
+        },
+        "start": {
+          "column": 1,
+          "line": 301
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with (String::new(), vec![String::new()])",
+    "package": "lauda-types",
+    "replacement": "(String::new(), vec![String::new()])",
+    "span": {
+      "end": {
+        "column": 19,
+        "line": 347
+      },
+      "start": {
+        "column": 5,
+        "line": 309
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace rename_fileinto_references -> (String, Vec<String>) with (String::new(), vec![\"xyzzy\".into()])\n@@ -301,55 +301,17 @@\n /// Reescreve os `fileinto` que referenciam `old` (exata ou prefixo de\n /// subpasta) para `new`, devolvendo o novo script e os nomes das regras\n /// tocadas. Reescrita **textual mínima** (ticket #221, decisão 6): só as\n /// linhas `fileinto` mudam; o resto do script — comentários, regras\n /// desabilitadas, edições manuais — fica byte a byte. A substituição\n /// dentro das aspas é segura porque nomes de pasta válidos não contêm\n /// `\"` nem `\\` (`validate_mailbox_name`).\n pub fn rename_fileinto_references(script: &str, old: &str, new: &str) -> (String, Vec<String>) {\n-    let mut updated: Vec<String> = Vec::new();\n-    let mut current: Option<String> = None;\n-    let mut out = String::with_capacity(script.len());\n-    for chunk in script.split_inclusive('\\n') {\n-        let line = chunk.trim_end_matches(['\\r', '\\n']);\n-        let trimmed = line.trim();\n-        if let Some(marker) = sieve_rule_marker(trimmed) {\n-            current = marker;\n-            out.push_str(chunk);\n-            continue;\n-        }\n-        let mut replaced: Option<String> = None;\n-        if trimmed.starts_with(\"fileinto\")\n-            && let Some(target) = extract_quoted_value(trimmed)\n-            && fileinto_target_matches(&target, old)\n-        {\n-            let new_target = if target == old {\n-                new.to_string()\n-            } else {\n-                format!(\"{}{}\", new, &target[old.len()..])\n-            };\n-            let needle = format!(\"\\\"{}\\\"\", target);\n-            let candidate = chunk.replacen(&needle, &format!(\"\\\"{}\\\"\", new_target), 1);\n-            if candidate != chunk {\n-                replaced = Some(candidate);\n-                let name = current\n-                    .clone()\n-                    .unwrap_or_else(|| \"(script manual)\".to_string());\n-                if !updated.contains(&name) {\n-                    updated.push(name);\n-                }\n-            }\n-        }\n-        match replaced {\n-            Some(text) => out.push_str(&text),\n-            None => out.push_str(chunk),\n-        }\n-    }\n-    (out, updated)\n+    (String::new(), vec![\"xyzzy\".into()]) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Infere regra preditiva inteligente a partir de um envelope de mensagem.\n pub fn predict_rule_from_envelope(env: &MessageEnvelope) -> SieveRule {\n     // 1. Verificar prefixo entre colchetes no assunto (ex: \"[lauda-dev]\")\n     let trimmed_subject = env.subject.trim();\n     if trimmed_subject.starts_with('[')\n         && let Some(closing_idx) = trimmed_subject.find(']')\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "rename_fileinto_references",
+      "return_type": "-> (String, Vec<String>)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 348
+        },
+        "start": {
+          "column": 1,
+          "line": 301
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with (String::new(), vec![\"xyzzy\".into()])",
+    "package": "lauda-types",
+    "replacement": "(String::new(), vec![\"xyzzy\".into()])",
+    "span": {
+      "end": {
+        "column": 19,
+        "line": 347
+      },
+      "start": {
+        "column": 5,
+        "line": 309
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace rename_fileinto_references -> (String, Vec<String>) with (\"xyzzy\".into(), vec![])\n@@ -301,55 +301,17 @@\n /// Reescreve os `fileinto` que referenciam `old` (exata ou prefixo de\n /// subpasta) para `new`, devolvendo o novo script e os nomes das regras\n /// tocadas. Reescrita **textual mínima** (ticket #221, decisão 6): só as\n /// linhas `fileinto` mudam; o resto do script — comentários, regras\n /// desabilitadas, edições manuais — fica byte a byte. A substituição\n /// dentro das aspas é segura porque nomes de pasta válidos não contêm\n /// `\"` nem `\\` (`validate_mailbox_name`).\n pub fn rename_fileinto_references(script: &str, old: &str, new: &str) -> (String, Vec<String>) {\n-    let mut updated: Vec<String> = Vec::new();\n-    let mut current: Option<String> = None;\n-    let mut out = String::with_capacity(script.len());\n-    for chunk in script.split_inclusive('\\n') {\n-        let line = chunk.trim_end_matches(['\\r', '\\n']);\n-        let trimmed = line.trim();\n-        if let Some(marker) = sieve_rule_marker(trimmed) {\n-            current = marker;\n-            out.push_str(chunk);\n-            continue;\n-        }\n-        let mut replaced: Option<String> = None;\n-        if trimmed.starts_with(\"fileinto\")\n-            && let Some(target) = extract_quoted_value(trimmed)\n-            && fileinto_target_matches(&target, old)\n-        {\n-            let new_target = if target == old {\n-                new.to_string()\n-            } else {\n-                format!(\"{}{}\", new, &target[old.len()..])\n-            };\n-            let needle = format!(\"\\\"{}\\\"\", target);\n-            let candidate = chunk.replacen(&needle, &format!(\"\\\"{}\\\"\", new_target), 1);\n-            if candidate != chunk {\n-                replaced = Some(candidate);\n-                let name = current\n-                    .clone()\n-                    .unwrap_or_else(|| \"(script manual)\".to_string());\n-                if !updated.contains(&name) {\n-                    updated.push(name);\n-                }\n-            }\n-        }\n-        match replaced {\n-            Some(text) => out.push_str(&text),\n-            None => out.push_str(chunk),\n-        }\n-    }\n-    (out, updated)\n+    (\"xyzzy\".into(), vec![]) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Infere regra preditiva inteligente a partir de um envelope de mensagem.\n pub fn predict_rule_from_envelope(env: &MessageEnvelope) -> SieveRule {\n     // 1. Verificar prefixo entre colchetes no assunto (ex: \"[lauda-dev]\")\n     let trimmed_subject = env.subject.trim();\n     if trimmed_subject.starts_with('[')\n         && let Some(closing_idx) = trimmed_subject.find(']')\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "rename_fileinto_references",
+      "return_type": "-> (String, Vec<String>)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 348
+        },
+        "start": {
+          "column": 1,
+          "line": 301
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with (\"xyzzy\".into(), vec![])",
+    "package": "lauda-types",
+    "replacement": "(\"xyzzy\".into(), vec![])",
+    "span": {
+      "end": {
+        "column": 19,
+        "line": 347
+      },
+      "start": {
+        "column": 5,
+        "line": 309
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace rename_fileinto_references -> (String, Vec<String>) with (\"xyzzy\".into(), vec![String::new()])\n@@ -301,55 +301,17 @@\n /// Reescreve os `fileinto` que referenciam `old` (exata ou prefixo de\n /// subpasta) para `new`, devolvendo o novo script e os nomes das regras\n /// tocadas. Reescrita **textual mínima** (ticket #221, decisão 6): só as\n /// linhas `fileinto` mudam; o resto do script — comentários, regras\n /// desabilitadas, edições manuais — fica byte a byte. A substituição\n /// dentro das aspas é segura porque nomes de pasta válidos não contêm\n /// `\"` nem `\\` (`validate_mailbox_name`).\n pub fn rename_fileinto_references(script: &str, old: &str, new: &str) -> (String, Vec<String>) {\n-    let mut updated: Vec<String> = Vec::new();\n-    let mut current: Option<String> = None;\n-    let mut out = String::with_capacity(script.len());\n-    for chunk in script.split_inclusive('\\n') {\n-        let line = chunk.trim_end_matches(['\\r', '\\n']);\n-        let trimmed = line.trim();\n-        if let Some(marker) = sieve_rule_marker(trimmed) {\n-            current = marker;\n-            out.push_str(chunk);\n-            continue;\n-        }\n-        let mut replaced: Option<String> = None;\n-        if trimmed.starts_with(\"fileinto\")\n-            && let Some(target) = extract_quoted_value(trimmed)\n-            && fileinto_target_matches(&target, old)\n-        {\n-            let new_target = if target == old {\n-                new.to_string()\n-            } else {\n-                format!(\"{}{}\", new, &target[old.len()..])\n-            };\n-            let needle = format!(\"\\\"{}\\\"\", target);\n-            let candidate = chunk.replacen(&needle, &format!(\"\\\"{}\\\"\", new_target), 1);\n-            if candidate != chunk {\n-                replaced = Some(candidate);\n-                let name = current\n-                    .clone()\n-                    .unwrap_or_else(|| \"(script manual)\".to_string());\n-                if !updated.contains(&name) {\n-                    updated.push(name);\n-                }\n-            }\n-        }\n-        match replaced {\n-            Some(text) => out.push_str(&text),\n-            None => out.push_str(chunk),\n-        }\n-    }\n-    (out, updated)\n+    (\"xyzzy\".into(), vec![String::new()]) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Infere regra preditiva inteligente a partir de um envelope de mensagem.\n pub fn predict_rule_from_envelope(env: &MessageEnvelope) -> SieveRule {\n     // 1. Verificar prefixo entre colchetes no assunto (ex: \"[lauda-dev]\")\n     let trimmed_subject = env.subject.trim();\n     if trimmed_subject.starts_with('[')\n         && let Some(closing_idx) = trimmed_subject.find(']')\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "rename_fileinto_references",
+      "return_type": "-> (String, Vec<String>)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 348
+        },
+        "start": {
+          "column": 1,
+          "line": 301
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with (\"xyzzy\".into(), vec![String::new()])",
+    "package": "lauda-types",
+    "replacement": "(\"xyzzy\".into(), vec![String::new()])",
+    "span": {
+      "end": {
+        "column": 19,
+        "line": 347
+      },
+      "start": {
+        "column": 5,
+        "line": 309
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace rename_fileinto_references -> (String, Vec<String>) with (\"xyzzy\".into(), vec![\"xyzzy\".into()])\n@@ -301,55 +301,17 @@\n /// Reescreve os `fileinto` que referenciam `old` (exata ou prefixo de\n /// subpasta) para `new`, devolvendo o novo script e os nomes das regras\n /// tocadas. Reescrita **textual mínima** (ticket #221, decisão 6): só as\n /// linhas `fileinto` mudam; o resto do script — comentários, regras\n /// desabilitadas, edições manuais — fica byte a byte. A substituição\n /// dentro das aspas é segura porque nomes de pasta válidos não contêm\n /// `\"` nem `\\` (`validate_mailbox_name`).\n pub fn rename_fileinto_references(script: &str, old: &str, new: &str) -> (String, Vec<String>) {\n-    let mut updated: Vec<String> = Vec::new();\n-    let mut current: Option<String> = None;\n-    let mut out = String::with_capacity(script.len());\n-    for chunk in script.split_inclusive('\\n') {\n-        let line = chunk.trim_end_matches(['\\r', '\\n']);\n-        let trimmed = line.trim();\n-        if let Some(marker) = sieve_rule_marker(trimmed) {\n-            current = marker;\n-            out.push_str(chunk);\n-            continue;\n-        }\n-        let mut replaced: Option<String> = None;\n-        if trimmed.starts_with(\"fileinto\")\n-            && let Some(target) = extract_quoted_value(trimmed)\n-            && fileinto_target_matches(&target, old)\n-        {\n-            let new_target = if target == old {\n-                new.to_string()\n-            } else {\n-                format!(\"{}{}\", new, &target[old.len()..])\n-            };\n-            let needle = format!(\"\\\"{}\\\"\", target);\n-            let candidate = chunk.replacen(&needle, &format!(\"\\\"{}\\\"\", new_target), 1);\n-            if candidate != chunk {\n-                replaced = Some(candidate);\n-                let name = current\n-                    .clone()\n-                    .unwrap_or_else(|| \"(script manual)\".to_string());\n-                if !updated.contains(&name) {\n-                    updated.push(name);\n-                }\n-            }\n-        }\n-        match replaced {\n-            Some(text) => out.push_str(&text),\n-            None => out.push_str(chunk),\n-        }\n-    }\n-    (out, updated)\n+    (\"xyzzy\".into(), vec![\"xyzzy\".into()]) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Infere regra preditiva inteligente a partir de um envelope de mensagem.\n pub fn predict_rule_from_envelope(env: &MessageEnvelope) -> SieveRule {\n     // 1. Verificar prefixo entre colchetes no assunto (ex: \"[lauda-dev]\")\n     let trimmed_subject = env.subject.trim();\n     if trimmed_subject.starts_with('[')\n         && let Some(closing_idx) = trimmed_subject.find(']')\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "rename_fileinto_references",
+      "return_type": "-> (String, Vec<String>)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 348
+        },
+        "start": {
+          "column": 1,
+          "line": 301
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with (\"xyzzy\".into(), vec![\"xyzzy\".into()])",
+    "package": "lauda-types",
+    "replacement": "(\"xyzzy\".into(), vec![\"xyzzy\".into()])",
+    "span": {
+      "end": {
+        "column": 19,
+        "line": 347
+      },
+      "start": {
+        "column": 5,
+        "line": 309
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace && with || in rename_fileinto_references\n@@ -315,17 +315,17 @@\n         if let Some(marker) = sieve_rule_marker(trimmed) {\n             current = marker;\n             out.push_str(chunk);\n             continue;\n         }\n         let mut replaced: Option<String> = None;\n         if trimmed.starts_with(\"fileinto\")\n             && let Some(target) = extract_quoted_value(trimmed)\n-            && fileinto_target_matches(&target, old)\n+            || /* ~ changed by cargo-mutants ~ */ fileinto_target_matches(&target, old)\n         {\n             let new_target = if target == old {\n                 new.to_string()\n             } else {\n                 format!(\"{}{}\", new, &target[old.len()..])\n             };\n             let needle = format!(\"\\\"{}\\\"\", target);\n             let candidate = chunk.replacen(&needle, &format!(\"\\\"{}\\\"\", new_target), 1);\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "rename_fileinto_references",
+      "return_type": "-> (String, Vec<String>)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 348
+        },
+        "start": {
+          "column": 1,
+          "line": 301
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/sieve.rs:323:13: replace && with || in rename_fileinto_references",
+    "package": "lauda-types",
+    "replacement": "||",
+    "span": {
+      "end": {
+        "column": 15,
+        "line": 323
+      },
+      "start": {
+        "column": 13,
+        "line": 323
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace && with || in rename_fileinto_references\n@@ -314,17 +314,17 @@\n         let trimmed = line.trim();\n         if let Some(marker) = sieve_rule_marker(trimmed) {\n             current = marker;\n             out.push_str(chunk);\n             continue;\n         }\n         let mut replaced: Option<String> = None;\n         if trimmed.starts_with(\"fileinto\")\n-            && let Some(target) = extract_quoted_value(trimmed)\n+            || /* ~ changed by cargo-mutants ~ */ let Some(target) = extract_quoted_value(trimmed)\n             && fileinto_target_matches(&target, old)\n         {\n             let new_target = if target == old {\n                 new.to_string()\n             } else {\n                 format!(\"{}{}\", new, &target[old.len()..])\n             };\n             let needle = format!(\"\\\"{}\\\"\", target);\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "rename_fileinto_references",
+      "return_type": "-> (String, Vec<String>)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 348
+        },
+        "start": {
+          "column": 1,
+          "line": 301
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/sieve.rs:322:13: replace && with || in rename_fileinto_references",
+    "package": "lauda-types",
+    "replacement": "||",
+    "span": {
+      "end": {
+        "column": 15,
+        "line": 322
+      },
+      "start": {
+        "column": 13,
+        "line": 322
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace == with != in rename_fileinto_references\n@@ -317,17 +317,17 @@\n             out.push_str(chunk);\n             continue;\n         }\n         let mut replaced: Option<String> = None;\n         if trimmed.starts_with(\"fileinto\")\n             && let Some(target) = extract_quoted_value(trimmed)\n             && fileinto_target_matches(&target, old)\n         {\n-            let new_target = if target == old {\n+            let new_target = if target != /* ~ changed by cargo-mutants ~ */ old {\n                 new.to_string()\n             } else {\n                 format!(\"{}{}\", new, &target[old.len()..])\n             };\n             let needle = format!(\"\\\"{}\\\"\", target);\n             let candidate = chunk.replacen(&needle, &format!(\"\\\"{}\\\"\", new_target), 1);\n             if candidate != chunk {\n                 replaced = Some(candidate);\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "rename_fileinto_references",
+      "return_type": "-> (String, Vec<String>)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 348
+        },
+        "start": {
+          "column": 1,
+          "line": 301
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/sieve.rs:325:40: replace == with != in rename_fileinto_references",
+    "package": "lauda-types",
+    "replacement": "!=",
+    "span": {
+      "end": {
+        "column": 42,
+        "line": 325
+      },
+      "start": {
+        "column": 40,
+        "line": 325
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ replace != with == in rename_fileinto_references\n@@ -324,17 +324,17 @@\n         {\n             let new_target = if target == old {\n                 new.to_string()\n             } else {\n                 format!(\"{}{}\", new, &target[old.len()..])\n             };\n             let needle = format!(\"\\\"{}\\\"\", target);\n             let candidate = chunk.replacen(&needle, &format!(\"\\\"{}\\\"\", new_target), 1);\n-            if candidate != chunk {\n+            if candidate == /* ~ changed by cargo-mutants ~ */ chunk {\n                 replaced = Some(candidate);\n                 let name = current\n                     .clone()\n                     .unwrap_or_else(|| \"(script manual)\".to_string());\n                 if !updated.contains(&name) {\n                     updated.push(name);\n                 }\n             }\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "rename_fileinto_references",
+      "return_type": "-> (String, Vec<String>)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 348
+        },
+        "start": {
+          "column": 1,
+          "line": 301
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "lauda-types/src/sieve.rs:332:26: replace != with == in rename_fileinto_references",
+    "package": "lauda-types",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 28,
+        "line": 332
+      },
+      "start": {
+        "column": 26,
+        "line": 332
+      }
+    }
+  },
+  {
+    "diff": "--- lauda-types/src/sieve.rs\n+++ delete ! in rename_fileinto_references\n@@ -329,17 +329,17 @@\n             };\n             let needle = format!(\"\\\"{}\\\"\", target);\n             let candidate = chunk.replacen(&needle, &format!(\"\\\"{}\\\"\", new_target), 1);\n             if candidate != chunk {\n                 replaced = Some(candidate);\n                 let name = current\n                     .clone()\n                     .unwrap_or_else(|| \"(script manual)\".to_string());\n-                if !updated.contains(&name) {\n+                if  /* ~ changed by cargo-mutants ~ */updated.contains(&name) {\n                     updated.push(name);\n                 }\n             }\n         }\n         match replaced {\n             Some(text) => out.push_str(&text),\n             None => out.push_str(chunk),\n         }\n",
+    "file": "lauda-types/src/sieve.rs",
+    "function": {
+      "function_name": "rename_fileinto_references",
+      "return_type": "-> (String, Vec<String>)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 348
+        },
+        "start": {
+          "column": 1,
+          "line": 301
+        }
+      }
+    },
+    "genre": "UnaryOperator",
+    "name": "lauda-types/src/sieve.rs:337:20: delete ! in rename_fileinto_references",
+    "package": "lauda-types",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 21,
+        "line": 337
+      },
+      "start": {
+        "column": 20,
+        "line": 337
+      }
+    }
+  }
+]

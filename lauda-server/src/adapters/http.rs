@@ -359,6 +359,62 @@ async fn list_mailboxes_handler(
     Ok(Json(boxes))
 }
 
+/// Gestão de pastas (ticket #221): criar exige o escopo Admin, o mesmo de
+/// `PUT /rules` e `POST /contacts/sync`.
+async fn create_mailbox_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(payload): Json<lauda_types::CreateMailboxRequest>,
+) -> Result<(StatusCode, Json<MailboxInfo>), (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Admin)?;
+    let info = state
+        .backend
+        .create_mailbox(&auth.username, &payload.name)
+        .await
+        .map_err(map_backend_error)?;
+    let _ = state.events_tx.send(format!(
+        "{{\"event\":\"mailbox_updated\",\"mailbox\":\"{}\"}}",
+        info.name
+    ));
+    Ok((StatusCode::CREATED, Json(info)))
+}
+
+async fn rename_mailbox_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(payload): Json<lauda_types::RenameMailboxRequest>,
+) -> Result<Json<lauda_types::MailboxMutationOutcome>, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Admin)?;
+    let outcome = state
+        .backend
+        .rename_mailbox(&auth.username, &payload.from, &payload.to)
+        .await
+        .map_err(map_backend_error)?;
+    let _ = state.events_tx.send(format!(
+        "{{\"event\":\"mailbox_updated\",\"mailbox\":\"{}\"}}",
+        outcome.name
+    ));
+    Ok(Json(outcome))
+}
+
+async fn delete_mailbox_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(payload): Json<lauda_types::DeleteMailboxRequest>,
+) -> Result<Json<lauda_types::MailboxMutationOutcome>, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Admin)?;
+    let outcome = state
+        .backend
+        .delete_mailbox(&auth.username, &payload.name)
+        .await
+        .map_err(map_backend_error)?;
+    let _ = state.events_tx.send(format!(
+        "{{\"event\":\"mailbox_updated\",\"mailbox\":\"{}\"}}",
+        outcome.name
+    ));
+    Ok(Json(outcome))
+}
+
 async fn list_messages_handler(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -1047,7 +1103,12 @@ fn build_router(state: AppState) -> Router {
         .route("/api/push/notify", post(notify_push_handler))
         .route("/contacts", get(list_contacts_handler))
         .route("/contacts/sync", post(sync_contacts_handler))
-        .route("/mailboxes", get(list_mailboxes_handler))
+        .route(
+            "/mailboxes",
+            get(list_mailboxes_handler).post(create_mailbox_handler),
+        )
+        .route("/mailboxes/rename", post(rename_mailbox_handler))
+        .route("/mailboxes/delete", post(delete_mailbox_handler))
         .route("/mailboxes/{mailbox}/search", get(search_mailbox_handler))
         .route(
             "/mailboxes/{mailbox}/index-slice",

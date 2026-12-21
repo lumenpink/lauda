@@ -1,0 +1,23 @@
+lauda-types/src/mailbox.rs:20:5: replace is_special_mailbox -> bool with true
+lauda-types/src/mailbox.rs:20:5: replace is_special_mailbox -> bool with false
+lauda-types/src/mailbox.rs:33:5: replace validate_mailbox_name -> Result<String, String> with Ok(String::new())
+lauda-types/src/mailbox.rs:33:5: replace validate_mailbox_name -> Result<String, String> with Ok("xyzzy".into())
+lauda-types/src/sieve.rs:253:5: replace sieve_rule_marker -> Option<Option<String>> with None
+lauda-types/src/sieve.rs:253:5: replace sieve_rule_marker -> Option<Option<String>> with Some(None)
+lauda-types/src/sieve.rs:253:5: replace sieve_rule_marker -> Option<Option<String>> with Some(Some(String::new()))
+lauda-types/src/sieve.rs:253:5: replace sieve_rule_marker -> Option<Option<String>> with Some(Some("xyzzy".into()))
+lauda-types/src/sieve.rs:266:5: replace fileinto_target_matches -> bool with true
+lauda-types/src/sieve.rs:266:5: replace fileinto_target_matches -> bool with false
+lauda-types/src/sieve.rs:278:5: replace fileinto_references -> Vec<String> with vec![]
+lauda-types/src/sieve.rs:278:5: replace fileinto_references -> Vec<String> with vec![String::new()]
+lauda-types/src/sieve.rs:278:5: replace fileinto_references -> Vec<String> with vec!["xyzzy".into()]
+lauda-types/src/sieve.rs:288:13: replace && with || in fileinto_references
+lauda-types/src/sieve.rs:287:13: replace && with || in fileinto_references
+lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with (String::new(), vec![])
+lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with (String::new(), vec![String::new()])
+lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with (String::new(), vec!["xyzzy".into()])
+lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with ("xyzzy".into(), vec![])
+lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with ("xyzzy".into(), vec![String::new()])
+lauda-types/src/sieve.rs:309:5: replace rename_fileinto_references -> (String, Vec<String>) with ("xyzzy".into(), vec!["xyzzy".into()])
+lauda-types/src/sieve.rs:323:13: replace && with || in rename_fileinto_references
+lauda-types/src/sieve.rs:322:13: replace && with || in rename_fileinto_references

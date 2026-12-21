@@ -1,0 +1,21 @@
+--- lauda-types/src/sieve.rs
++++ delete ! in rename_fileinto_references
+@@ -329,17 +329,17 @@
+             };
+             let needle = format!("\"{}\"", target);
+             let candidate = chunk.replacen(&needle, &format!("\"{}\"", new_target), 1);
+             if candidate != chunk {
+                 replaced = Some(candidate);
+                 let name = current
+                     .clone()
+                     .unwrap_or_else(|| "(script manual)".to_string());
+-                if !updated.contains(&name) {
++                if  /* ~ changed by cargo-mutants ~ */updated.contains(&name) {
+                     updated.push(name);
+                 }
+             }
+         }
+         match replaced {
+             Some(text) => out.push_str(&text),
+             None => out.push_str(chunk),
+         }

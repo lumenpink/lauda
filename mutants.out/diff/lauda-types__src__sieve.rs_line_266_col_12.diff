@@ -1,0 +1,21 @@
+--- lauda-types/src/sieve.rs
++++ replace == with != in fileinto_target_matches
+@@ -258,17 +258,17 @@
+         None
+     }
+ }
+ 
+ /// Um `fileinto` referencia `folder` quando o alvo é a pasta exata ou uma
+ /// subpasta dela (`folder/...`). Semelhança textual sem a fronteira `/`
+ /// não casa.
+ fn fileinto_target_matches(target: &str, folder: &str) -> bool {
+-    target == folder
++    target != /* ~ changed by cargo-mutants ~ */ folder
+         || target
+             .strip_prefix(folder)
+             .is_some_and(|rest| rest.starts_with('/'))
+ }
+ 
+ /// Nomes das regras cujo `fileinto` referencia `folder` (exata ou como
+ /// prefixo de subpasta), na ordem do script, sem repetir. `fileinto` fora
+ /// de bloco de regra é atribuído a `"(script manual)"`. Usado na exclusão

@@ -1,0 +1,21 @@
+--- lauda-types/src/sieve.rs
++++ replace && with || in fileinto_references
+@@ -279,17 +279,17 @@
+     let mut current: Option<String> = None;
+     for raw_line in script.lines() {
+         let line = raw_line.trim();
+         if let Some(marker) = sieve_rule_marker(line) {
+             current = marker;
+             continue;
+         }
+         if line.starts_with("fileinto")
+-            && let Some(target) = extract_quoted_value(line)
++            || /* ~ changed by cargo-mutants ~ */ let Some(target) = extract_quoted_value(line)
+             && fileinto_target_matches(&target, folder)
+         {
+             let name = current
+                 .clone()
+                 .unwrap_or_else(|| "(script manual)".to_string());
+             if !refs.contains(&name) {
+                 refs.push(name);
+             }

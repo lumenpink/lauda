@@ -71,6 +71,231 @@ impl MailBackend for InMemoryMailBackend {
         Ok(boxes.get(username).cloned().unwrap_or_default())
     }
 
+    // Gestão de pastas (ticket #221): o fake exerce as mesmas regras do
+    // backend Maildir — mesma suíte de contrato pros dois.
+    async fn create_mailbox(
+        &self,
+        username: &str,
+        name: &str,
+    ) -> Result<MailboxInfo, BackendError> {
+        let valid = lauda_types::mailbox::validate_mailbox_name(name)
+            .map_err(BackendError::Unprocessable)?;
+        let mut boxes = self.mailboxes.write().unwrap();
+        let user_boxes = boxes.entry(username.to_string()).or_default();
+        if user_boxes
+            .iter()
+            .any(|m| m.name.eq_ignore_ascii_case(&valid))
+        {
+            return Err(BackendError::Conflict(format!(
+                "A caixa '{}' já existe",
+                valid
+            )));
+        }
+        // Pastas-mãe viram caixas de verdade, como no disco.
+        let mut prefix = String::new();
+        let segments: Vec<&str> = valid.split('/').collect();
+        for (i, segment) in segments.iter().enumerate() {
+            if i > 0 {
+                prefix.push('/');
+            }
+            prefix.push_str(segment);
+            if i + 1 < segments.len() && !user_boxes.iter().any(|m| m.name == prefix) {
+                user_boxes.push(MailboxInfo {
+                    name: prefix.clone(),
+                    total_messages: 0,
+                    unread_messages: 0,
+                });
+            }
+        }
+        let info = MailboxInfo {
+            name: valid,
+            total_messages: 0,
+            unread_messages: 0,
+        };
+        user_boxes.push(info.clone());
+        Ok(info)
+    }
+
+    async fn rename_mailbox(
+        &self,
+        username: &str,
+        old_name: &str,
+        new_name: &str,
+    ) -> Result<lauda_types::MailboxMutationOutcome, BackendError> {
+        let from = old_name.trim();
+        if lauda_types::mailbox::is_special_mailbox(from) {
+            return Err(BackendError::Unprocessable(format!(
+                "A caixa '{}' é do sistema e não pode ser renomeada",
+                from
+            )));
+        }
+        let to = lauda_types::mailbox::validate_mailbox_name(new_name)
+            .map_err(BackendError::Unprocessable)?;
+        if to == from {
+            return Err(BackendError::Unprocessable(
+                "O novo nome é igual ao nome atual".to_string(),
+            ));
+        }
+        if to.starts_with(&format!("{}/", from)) {
+            return Err(BackendError::Unprocessable(
+                "A pasta não pode ser renomeada para dentro de si mesma".to_string(),
+            ));
+        }
+
+        {
+            let boxes = self.mailboxes.read().unwrap();
+            let user_boxes = boxes.get(username).cloned().unwrap_or_default();
+            if !user_boxes.iter().any(|m| m.name == from) {
+                return Err(BackendError::NotFound(format!(
+                    "Caixa postal '{}' não encontrada",
+                    from
+                )));
+            }
+            if user_boxes
+                .iter()
+                .any(|m| m.name != from && m.name.eq_ignore_ascii_case(&to))
+            {
+                return Err(BackendError::Conflict(format!(
+                    "A caixa '{}' já existe",
+                    to
+                )));
+            }
+        }
+
+        // Sieve primeiro, como no Maildir: reescreve as referências antes
+        // de mexer nas caixas.
+        let script = self.get_sieve_script(username).await?;
+        let (new_script, updated_rules) =
+            lauda_types::sieve::rename_fileinto_references(&script, from, &to);
+        if new_script != script {
+            self.put_sieve_script(username, &new_script).await?;
+        }
+
+        let prefix = format!("{}/", from);
+        {
+            let mut boxes = self.mailboxes.write().unwrap();
+            if let Some(user_boxes) = boxes.get_mut(username) {
+                for info in user_boxes.iter_mut() {
+                    if info.name == from {
+                        info.name = to.clone();
+                    } else if let Some(rest) = info.name.strip_prefix(&prefix) {
+                        info.name = format!("{}/{}", to, rest);
+                    }
+                }
+            }
+        }
+        {
+            let mut msgs = self.messages.write().unwrap();
+            if let Some(user_boxes) = msgs.get_mut(username) {
+                let keys: Vec<String> = user_boxes
+                    .keys()
+                    .filter(|k| k.as_str() == from || k.starts_with(&prefix))
+                    .cloned()
+                    .collect();
+                for key in keys {
+                    if let Some(value) = user_boxes.remove(&key) {
+                        let new_key = if key == from {
+                            to.clone()
+                        } else {
+                            format!("{}/{}", to, &key[prefix.len()..])
+                        };
+                        user_boxes.insert(new_key, value);
+                    }
+                }
+            }
+        }
+
+        Ok(lauda_types::MailboxMutationOutcome {
+            name: to,
+            previous_name: Some(from.to_string()),
+            sieve_rules_updated: updated_rules,
+            sieve_rules_affected: Vec::new(),
+        })
+    }
+
+    async fn delete_mailbox(
+        &self,
+        username: &str,
+        name: &str,
+    ) -> Result<lauda_types::MailboxMutationOutcome, BackendError> {
+        let target = name.trim();
+        if lauda_types::mailbox::is_special_mailbox(target) {
+            return Err(BackendError::Unprocessable(format!(
+                "A caixa '{}' é do sistema e não pode ser excluída",
+                target
+            )));
+        }
+
+        let prefix = format!("{}/", target);
+        {
+            let boxes = self.mailboxes.read().unwrap();
+            let user_boxes = boxes.get(username).cloned().unwrap_or_default();
+            let Some(info) = user_boxes.iter().find(|m| m.name == target) else {
+                return Err(BackendError::NotFound(format!(
+                    "Caixa postal '{}' não encontrada",
+                    target
+                )));
+            };
+            let subfolders: Vec<&str> = user_boxes
+                .iter()
+                .map(|m| m.name.as_str())
+                .filter(|n| n.starts_with(&prefix))
+                .collect();
+            if !subfolders.is_empty() {
+                return Err(BackendError::Conflict(format!(
+                    "A pasta '{}' possui subpastas ({}); exclua ou mova as subpastas antes",
+                    target,
+                    subfolders.join(", ")
+                )));
+            }
+            let in_map = self
+                .messages
+                .read()
+                .unwrap()
+                .get(username)
+                .and_then(|b| b.get(target))
+                .map(|v| v.len() as u32)
+                .unwrap_or(0);
+            let total = in_map.max(info.total_messages);
+            if total > 0 {
+                return Err(BackendError::Conflict(format!(
+                    "A pasta '{}' ainda tem {} mensagem(ns); esvazie a pasta antes de excluir",
+                    target, total
+                )));
+            }
+        }
+
+        let script = self.get_sieve_script(username).await?;
+        let affected = lauda_types::sieve::fileinto_references(&script, target);
+        if !affected.is_empty() {
+            return Err(BackendError::Conflict(format!(
+                "Regras do Sieve apontam para a pasta '{}': {}; ajuste as regras antes de excluir",
+                target,
+                affected.join(", ")
+            )));
+        }
+
+        {
+            let mut boxes = self.mailboxes.write().unwrap();
+            if let Some(user_boxes) = boxes.get_mut(username) {
+                user_boxes.retain(|m| m.name != target);
+            }
+        }
+        {
+            let mut msgs = self.messages.write().unwrap();
+            if let Some(user_boxes) = msgs.get_mut(username) {
+                user_boxes.remove(target);
+            }
+        }
+
+        Ok(lauda_types::MailboxMutationOutcome {
+            name: target.to_string(),
+            previous_name: None,
+            sieve_rules_updated: Vec::new(),
+            sieve_rules_affected: Vec::new(),
+        })
+    }
+
     async fn list_messages(
         &self,
         username: &str,

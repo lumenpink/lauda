@@ -1,0 +1,24 @@
+--- lauda-types/src/mailbox.rs
++++ replace is_special_mailbox -> bool with true
+@@ -12,20 +12,17 @@
+ /// nem excluídas pela API (spec do ticket #221, decisão 3). A comparação é
+ /// do nome de topo inteiro, case-insensitive — `Cartas/Sent` é pasta comum.
+ pub const SPECIAL_MAILBOXES: [&str; 8] = [
+     "INBOX", "Sent", "Drafts", "Trash", "Junk", "Spam", "Archive", "All",
+ ];
+ 
+ /// `true` se `name` é uma das caixas especiais do sistema.
+ pub fn is_special_mailbox(name: &str) -> bool {
+-    let trimmed = name.trim();
+-    SPECIAL_MAILBOXES
+-        .iter()
+-        .any(|s| s.eq_ignore_ascii_case(trimmed))
++    true /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// Valida um nome de pasta para criação ou destino de renomeação e devolve
+ /// o nome normalizado (após `trim`). Validação na borda (spec #221,
+ /// decisão 4): segmentos separados por `/`, sem `.` dentro do segmento
+ /// (manteria ambígua a bijeção nome↔diretório Maildir++), sem `"` nem `\`
+ /// (quebrariam a string do script Sieve), sem caracteres de controle, sem
+ /// espaços nas pontas de segmento e sem nomes reservados do sistema.

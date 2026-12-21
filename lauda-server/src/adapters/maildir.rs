@@ -981,8 +981,93 @@ impl MaildirBackend {
             "JUNK" | "SPAM" => self.base_dir.join(".Junk"),
             "ARCHIVE" => self.base_dir.join(".Archive"),
             "ALL" => self.base_dir.join(".All"),
-            _ => self.base_dir.join(format!(".{}", mailbox)),
+            // Maildir++ (ticket #221, decisão 1): a hierarquia pública usa
+            // '/', o diretório usa '.' — `Listas/Dev` é `.Listas.Dev`.
+            // Nomes planos produzem o mesmo caminho de sempre.
+            _ => self
+                .base_dir
+                .join(format!(".{}", mailbox.replace('/', "."))),
         }
+    }
+
+    /// Conta (total, não lidas) dos arquivos de mensagem de um diretório
+    /// Maildir, varrendo `cur/` e `new/` como a listagem sempre fez.
+    fn count_messages_in(dir: &Path) -> (u32, u32) {
+        let mut total = 0u32;
+        let mut unread = 0u32;
+        for sub in &["cur", "new"] {
+            let sub_path = dir.join(sub);
+            if let Ok(entries) = std::fs::read_dir(sub_path) {
+                for entry in entries.flatten() {
+                    let filename = entry.file_name().to_string_lossy().to_string();
+                    if filename.starts_with('.') {
+                        continue;
+                    }
+                    total += 1;
+                    let (is_read, _) = Self::parse_maildir_flags(sub, &filename);
+                    if !is_read {
+                        unread += 1;
+                    }
+                }
+            }
+        }
+        (total, unread)
+    }
+
+    /// Pastas customizadas presentes em disco: diretórios `.<nome>` com
+    /// `cur/new/tmp` que não são nenhuma das caixas fixas. Devolve
+    /// (nome público com '/' como separador, diretório), ordenado pelo
+    /// nome público. É a fonte da listagem dinâmica e das operações de
+    /// pasta do ticket #221.
+    fn custom_mailbox_dirs(&self) -> Vec<(String, PathBuf)> {
+        let fixed: Vec<PathBuf> = [
+            self.base_dir.clone(),
+            self.base_dir.join(".Sent"),
+            self.base_dir.join(".Drafts"),
+            self.base_dir.join(".Trash"),
+            self.base_dir.join(".Junk"),
+            self.base_dir.join(".Archive"),
+            self.base_dir.join(".All"),
+        ]
+        .into_iter()
+        .collect();
+
+        let mut found = Vec::new();
+        let Ok(entries) = std::fs::read_dir(&self.base_dir) else {
+            return found;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() || fixed.contains(&path) {
+                continue;
+            }
+            let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let Some(stem) = fname.strip_prefix('.') else {
+                continue;
+            };
+            if stem.is_empty()
+                || !path.join("cur").is_dir()
+                || !path.join("new").is_dir()
+                || !path.join("tmp").is_dir()
+            {
+                continue;
+            }
+            found.push((stem.replace('.', "/"), path));
+        }
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        found
+    }
+
+    /// Diretórios afetados por uma operação sobre `name`: a própria pasta
+    /// e cada subpasta dela (que no Maildir++ são diretórios irmãos).
+    fn mailbox_family_dirs(&self, name: &str) -> Vec<(String, PathBuf)> {
+        let prefix = format!("{}/", name);
+        self.custom_mailbox_dirs()
+            .into_iter()
+            .filter(|(n, _)| n == name || n.starts_with(&prefix))
+            .collect()
     }
 
     fn resolve_mailbox_dir(&self, mailbox: &str) -> Result<PathBuf, BackendError> {
@@ -2012,28 +2097,20 @@ impl MailBackend for MaildirBackend {
                 continue;
             }
 
-            let mut total = 0u32;
-            let mut unread = 0u32;
-
-            for sub in &["cur", "new"] {
-                let sub_path = path.join(sub);
-                if let Ok(entries) = std::fs::read_dir(sub_path) {
-                    for entry in entries.flatten() {
-                        let filename = entry.file_name().to_string_lossy().to_string();
-                        if filename.starts_with('.') {
-                            continue;
-                        }
-                        total += 1;
-                        let (is_read, _) = Self::parse_maildir_flags(sub, &filename);
-                        if !is_read {
-                            unread += 1;
-                        }
-                    }
-                }
-            }
-
+            let (total, unread) = Self::count_messages_in(&path);
             mailboxes.push(MailboxInfo {
                 name: name.to_string(),
+                total_messages: total,
+                unread_messages: unread,
+            });
+        }
+
+        // Pastas customizadas presentes em disco (ticket #221): sem esta
+        // varredura, uma pasta criada pela API não apareceria na lista.
+        for (name, path) in self.custom_mailbox_dirs() {
+            let (total, unread) = Self::count_messages_in(&path);
+            mailboxes.push(MailboxInfo {
+                name,
                 total_messages: total,
                 unread_messages: unread,
             });
@@ -2050,6 +2127,248 @@ impl MailBackend for MaildirBackend {
         }
 
         Ok(mailboxes)
+    }
+
+    async fn create_mailbox(
+        &self,
+        username: &str,
+        name: &str,
+    ) -> Result<MailboxInfo, BackendError> {
+        let valid = lauda_types::mailbox::validate_mailbox_name(name)
+            .map_err(BackendError::Unprocessable)?;
+
+        // Duplicidade case-insensitive contra tudo que a listagem enxerga
+        // (inclui as fixas e a virtual) e contra o diretório cru em disco.
+        let existing = self.list_mailboxes(username).await?;
+        if existing.iter().any(|m| m.name.eq_ignore_ascii_case(&valid))
+            || self.canonical_mailbox_dir(&valid).exists()
+        {
+            return Err(BackendError::Conflict(format!(
+                "A caixa '{}' já existe",
+                valid
+            )));
+        }
+
+        // Cria a pasta e cada pasta-mãe do caminho como pasta de verdade
+        // (cur/new/tmp), no padrão Maildir++ das caixas existentes.
+        let mut prefix = String::new();
+        for (i, segment) in valid.split('/').enumerate() {
+            if i > 0 {
+                prefix.push('/');
+            }
+            prefix.push_str(segment);
+            let dir = self.canonical_mailbox_dir(&prefix);
+            for sub in ["cur", "new", "tmp"] {
+                std::fs::create_dir_all(dir.join(sub)).map_err(|e| {
+                    BackendError::Internal(format!("Falha ao criar a pasta '{}': {}", prefix, e))
+                })?;
+            }
+        }
+
+        Ok(MailboxInfo {
+            name: valid,
+            total_messages: 0,
+            unread_messages: 0,
+        })
+    }
+
+    async fn rename_mailbox(
+        &self,
+        username: &str,
+        old_name: &str,
+        new_name: &str,
+    ) -> Result<lauda_types::MailboxMutationOutcome, BackendError> {
+        let from = old_name.trim();
+        if lauda_types::mailbox::is_special_mailbox(from) {
+            return Err(BackendError::Unprocessable(format!(
+                "A caixa '{}' é do sistema e não pode ser renomeada",
+                from
+            )));
+        }
+        let to = lauda_types::mailbox::validate_mailbox_name(new_name)
+            .map_err(BackendError::Unprocessable)?;
+        if to == from {
+            return Err(BackendError::Unprocessable(
+                "O novo nome é igual ao nome atual".to_string(),
+            ));
+        }
+        if to.starts_with(&format!("{}/", from)) {
+            return Err(BackendError::Unprocessable(
+                "A pasta não pode ser renomeada para dentro de si mesma".to_string(),
+            ));
+        }
+
+        let family = self.mailbox_family_dirs(from);
+        if family.is_empty() {
+            return Err(BackendError::NotFound(format!(
+                "Caixa postal '{}' não encontrada",
+                from
+            )));
+        }
+
+        let existing = self.list_mailboxes(username).await?;
+        let dest_dir_taken = self.canonical_mailbox_dir(&to).exists()
+            && self.canonical_mailbox_dir(from) != self.canonical_mailbox_dir(&to);
+        if existing
+            .iter()
+            .any(|m| m.name != from && m.name.eq_ignore_ascii_case(&to))
+            || dest_dir_taken
+        {
+            return Err(BackendError::Conflict(format!(
+                "A caixa '{}' já existe",
+                to
+            )));
+        }
+
+        // Ordem da operação (spec #221, decisão 6): Sieve -> índice ->
+        // diretórios, compensando na ordem inversa se algo falhar no meio.
+        // Nunca divergência silenciosa entre pasta e script.
+        let original_script = self.get_sieve_script(username).await?;
+        let (new_script, updated_rules) =
+            lauda_types::sieve::rename_fileinto_references(&original_script, from, &to);
+        let script_changed = new_script != original_script;
+        if script_changed {
+            self.put_sieve_script(username, &new_script).await?;
+        }
+
+        let index_result = match &self.sqlite_index {
+            Some(store) => store.rename_mailbox(from, &to),
+            None => Ok(()),
+        };
+        if let Err(e) = index_result {
+            if script_changed {
+                let _ = self.put_sieve_script(username, &original_script).await;
+            }
+            return Err(BackendError::Internal(format!(
+                "Falha ao migrar o índice na renomeação de '{}' para '{}': {}",
+                from, to, e
+            )));
+        }
+
+        let mut renamed: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut dir_error: Option<String> = None;
+        for (public_name, dir) in &family {
+            let suffix = &public_name[from.len()..];
+            let target = self.canonical_mailbox_dir(&format!("{}{}", to, suffix));
+            match std::fs::rename(dir, &target) {
+                Ok(()) => renamed.push((dir.clone(), target)),
+                Err(e) => {
+                    dir_error = Some(format!(
+                        "Falha ao renomear o diretório da pasta '{}': {}",
+                        public_name, e
+                    ));
+                    break;
+                }
+            }
+        }
+        if let Some(err) = dir_error {
+            // Compensação: diretórios de volta, índice de volta, script de volta.
+            for (old_dir, new_dir) in renamed.iter().rev() {
+                let _ = std::fs::rename(new_dir, old_dir);
+            }
+            if let Some(store) = &self.sqlite_index {
+                let _ = store.rename_mailbox(&to, from);
+            }
+            if script_changed {
+                let _ = self.put_sieve_script(username, &original_script).await;
+            }
+            return Err(BackendError::Internal(err));
+        }
+
+        for (old_dir, new_dir) in &renamed {
+            Self::invalidate_cache_static(old_dir);
+            Self::invalidate_cache_static(new_dir);
+        }
+
+        Ok(lauda_types::MailboxMutationOutcome {
+            name: to,
+            previous_name: Some(from.to_string()),
+            sieve_rules_updated: updated_rules,
+            sieve_rules_affected: Vec::new(),
+        })
+    }
+
+    async fn delete_mailbox(
+        &self,
+        username: &str,
+        name: &str,
+    ) -> Result<lauda_types::MailboxMutationOutcome, BackendError> {
+        let target = name.trim();
+        if lauda_types::mailbox::is_special_mailbox(target) {
+            return Err(BackendError::Unprocessable(format!(
+                "A caixa '{}' é do sistema e não pode ser excluída",
+                target
+            )));
+        }
+
+        let family = self.mailbox_family_dirs(target);
+        if family.is_empty() {
+            return Err(BackendError::NotFound(format!(
+                "Caixa postal '{}' não encontrada",
+                target
+            )));
+        }
+
+        // Subpastas primeiro: apagar a mãe órfanaria a hierarquia (409
+        // nomeando as subpastas), mesmo com a mãe vazia.
+        let subfolders: Vec<&str> = family
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .filter(|n| *n != target)
+            .collect();
+        if !subfolders.is_empty() {
+            return Err(BackendError::Conflict(format!(
+                "A pasta '{}' possui subpastas ({}); exclua ou mova as subpastas antes",
+                target,
+                subfolders.join(", ")
+            )));
+        }
+
+        let dir = self.canonical_mailbox_dir(target);
+        let (total, _) = Self::count_messages_in(&dir);
+        if total > 0 {
+            return Err(BackendError::Conflict(format!(
+                "A pasta '{}' ainda tem {} mensagem(ns); esvazie a pasta antes de excluir",
+                target, total
+            )));
+        }
+
+        // Sieve: excluir nunca escreve no script — havendo regra apontando
+        // pra pasta, recusa nomeando as regras (spec #221, decisão 6).
+        let script = self.get_sieve_script(username).await?;
+        let affected = lauda_types::sieve::fileinto_references(&script, target);
+        if !affected.is_empty() {
+            return Err(BackendError::Conflict(format!(
+                "Regras do Sieve apontam para a pasta '{}': {}; ajuste as regras antes de excluir",
+                target,
+                affected.join(", ")
+            )));
+        }
+
+        std::fs::remove_dir_all(&dir).map_err(|e| {
+            BackendError::Internal(format!("Falha ao excluir a pasta '{}': {}", target, e))
+        })?;
+        Self::invalidate_cache_static(&dir);
+
+        // Limpa eventuais linhas de índice da caixa (mensagens movidas pra
+        // ela entram no índice via move_message). A pasta já sumiu do
+        // disco: se a limpeza falhar, o erro nomeia o estado em vez de
+        // fingir que nada aconteceu.
+        if let Some(store) = &self.sqlite_index {
+            store.clear_mailbox_index(target).map_err(|e| {
+                BackendError::Internal(format!(
+                    "Pasta '{}' excluída do disco, mas a limpeza do índice falhou: {}",
+                    target, e
+                ))
+            })?;
+        }
+
+        Ok(lauda_types::MailboxMutationOutcome {
+            name: target.to_string(),
+            previous_name: None,
+            sieve_rules_updated: Vec::new(),
+            sieve_rules_affected: Vec::new(),
+        })
     }
 
     async fn list_messages(

@@ -7,6 +7,8 @@ use lauda_types::{
     SearchResult, TokenResponse,
 };
 
+use lauda_types::mailbox::{MailboxMutationOutcome, is_special_mailbox, validate_mailbox_name};
+
 use crate::domain::{ClientError, MailApiClient};
 
 /// Fake em memória para testes do cliente sem necessidade de servidor HTTP rodando.
@@ -63,6 +65,161 @@ impl MailApiClient for InMemoryApiClient {
         } else {
             Err(ClientError::AuthFailed)
         }
+    }
+
+    async fn create_mailbox(&self, _token: &str, name: &str) -> Result<MailboxInfo, ClientError> {
+        let valid = validate_mailbox_name(name).map_err(ClientError::Internal)?;
+        let mut boxes = self.mailboxes.write().unwrap();
+        if boxes.iter().any(|m| m.name.eq_ignore_ascii_case(&valid)) {
+            return Err(ClientError::Internal(format!(
+                "A caixa '{}' já existe",
+                valid
+            )));
+        }
+        // Pastas-mãe viram caixas, como no servidor.
+        let mut prefix = String::new();
+        let segments: Vec<&str> = valid.split('/').collect();
+        for (i, segment) in segments.iter().enumerate() {
+            if i > 0 {
+                prefix.push('/');
+            }
+            prefix.push_str(segment);
+            if i + 1 < segments.len() && !boxes.iter().any(|m| m.name == prefix) {
+                boxes.push(MailboxInfo {
+                    name: prefix.clone(),
+                    total_messages: 0,
+                    unread_messages: 0,
+                });
+            }
+        }
+        let info = MailboxInfo {
+            name: valid,
+            total_messages: 0,
+            unread_messages: 0,
+        };
+        boxes.push(info.clone());
+        Ok(info)
+    }
+
+    async fn rename_mailbox(
+        &self,
+        _token: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<MailboxMutationOutcome, ClientError> {
+        if is_special_mailbox(from) {
+            return Err(ClientError::Internal(format!(
+                "A caixa '{}' é do sistema e não pode ser renomeada",
+                from
+            )));
+        }
+        let valid = validate_mailbox_name(to).map_err(ClientError::Internal)?;
+        if valid == from {
+            return Err(ClientError::Internal(
+                "O novo nome é igual ao nome atual".to_string(),
+            ));
+        }
+        let prefix = format!("{}/", from);
+        if valid.starts_with(&prefix) {
+            return Err(ClientError::Internal(
+                "A pasta não pode ser renomeada para dentro de si mesma".to_string(),
+            ));
+        }
+        {
+            let mut boxes = self.mailboxes.write().unwrap();
+            if !boxes.iter().any(|m| m.name == from) {
+                return Err(ClientError::NotFound);
+            }
+            if boxes
+                .iter()
+                .any(|m| m.name != from && m.name.eq_ignore_ascii_case(&valid))
+            {
+                return Err(ClientError::Internal(format!(
+                    "A caixa '{}' já existe",
+                    valid
+                )));
+            }
+            for info in boxes.iter_mut() {
+                if info.name == from {
+                    info.name = valid.clone();
+                } else if let Some(rest) = info.name.strip_prefix(&prefix) {
+                    info.name = format!("{}/{}", valid, rest);
+                }
+            }
+        }
+        {
+            let mut msgs = self.messages.write().unwrap();
+            let keys: Vec<String> = msgs
+                .keys()
+                .filter(|k| k.as_str() == from || k.starts_with(&prefix))
+                .cloned()
+                .collect();
+            for key in keys {
+                if let Some(value) = msgs.remove(&key) {
+                    let new_key = if key == from {
+                        valid.clone()
+                    } else {
+                        format!("{}/{}", valid, &key[prefix.len()..])
+                    };
+                    msgs.insert(new_key, value);
+                }
+            }
+        }
+        Ok(MailboxMutationOutcome {
+            name: valid,
+            previous_name: Some(from.to_string()),
+            sieve_rules_updated: Vec::new(),
+            sieve_rules_affected: Vec::new(),
+        })
+    }
+
+    async fn delete_mailbox(
+        &self,
+        _token: &str,
+        name: &str,
+    ) -> Result<MailboxMutationOutcome, ClientError> {
+        if is_special_mailbox(name) {
+            return Err(ClientError::Internal(format!(
+                "A caixa '{}' é do sistema e não pode ser excluída",
+                name
+            )));
+        }
+        let prefix = format!("{}/", name);
+        {
+            let boxes = self.mailboxes.read().unwrap();
+            if !boxes.iter().any(|m| m.name == name) {
+                return Err(ClientError::NotFound);
+            }
+            let subfolders: Vec<&str> = boxes
+                .iter()
+                .map(|m| m.name.as_str())
+                .filter(|n| n.starts_with(&prefix))
+                .collect();
+            if !subfolders.is_empty() {
+                return Err(ClientError::Internal(format!(
+                    "A pasta '{}' possui subpastas ({}); exclua ou mova as subpastas antes",
+                    name,
+                    subfolders.join(", ")
+                )));
+            }
+        }
+        {
+            let msgs = self.messages.read().unwrap();
+            if msgs.get(name).is_some_and(|v| !v.is_empty()) {
+                return Err(ClientError::Internal(format!(
+                    "A pasta '{}' ainda tem mensagens; esvazie a pasta antes de excluir",
+                    name
+                )));
+            }
+        }
+        self.mailboxes.write().unwrap().retain(|m| m.name != name);
+        self.messages.write().unwrap().remove(name);
+        Ok(MailboxMutationOutcome {
+            name: name.to_string(),
+            previous_name: None,
+            sieve_rules_updated: Vec::new(),
+            sieve_rules_affected: Vec::new(),
+        })
     }
 
     async fn list_mailboxes(&self, _token: &str) -> Result<Vec<MailboxInfo>, ClientError> {

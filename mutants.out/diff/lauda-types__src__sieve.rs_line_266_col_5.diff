@@ -1,0 +1,24 @@
+--- lauda-types/src/sieve.rs
++++ replace fileinto_target_matches -> bool with true
+@@ -258,20 +258,17 @@
+         None
+     }
+ }
+ 
+ /// Um `fileinto` referencia `folder` quando o alvo é a pasta exata ou uma
+ /// subpasta dela (`folder/...`). Semelhança textual sem a fronteira `/`
+ /// não casa.
+ fn fileinto_target_matches(target: &str, folder: &str) -> bool {
+-    target == folder
+-        || target
+-            .strip_prefix(folder)
+-            .is_some_and(|rest| rest.starts_with('/'))
++    true /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// Nomes das regras cujo `fileinto` referencia `folder` (exata ou como
+ /// prefixo de subpasta), na ordem do script, sem repetir. `fileinto` fora
+ /// de bloco de regra é atribuído a `"(script manual)"`. Usado na exclusão
+ /// de pasta (ticket #221): regra apontando pra pasta morta nunca passa em
+ /// silêncio.
+ pub fn fileinto_references(script: &str, folder: &str) -> Vec<String> {

@@ -1,0 +1,21 @@
+--- lauda-types/src/mailbox.rs
++++ replace || with && in validate_mailbox_name
+@@ -65,17 +65,17 @@
+         if segment.contains('.') {
+             return Err(format!(
+                 "Nome de pasta inválido: o segmento '{}' contém '.'; use '/' para subpastas",
+                 segment
+             ));
+         }
+         if segment
+             .chars()
+-            .any(|c| c.is_control() || c == '"' || c == '\\')
++            .any(|c| c.is_control() || c == '"' && /* ~ changed by cargo-mutants ~ */ c == '\\')
+         {
+             return Err(format!(
+                 "Nome de pasta inválido: o segmento '{}' contém caracteres proibidos",
+                 segment
+             ));
+         }
+     }
+     Ok(trimmed.to_string())
