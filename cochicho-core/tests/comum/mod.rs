@@ -60,6 +60,10 @@ pub struct ConfigServidorFalso {
     pub previd: String,
     /// Se `true`, `<open/>` e features vêm numa mensagem só.
     pub junta_open_e_features: bool,
+    /// Se `true`, antes do resultado do bind o servidor entrega um
+    /// IQ de resultado com `id` alheio e JID-isca: cliente correto
+    /// ignora e espera o resultado de verdade.
+    pub isca_iq: bool,
 }
 
 impl Default for ConfigServidorFalso {
@@ -73,6 +77,7 @@ impl Default for ConfigServidorFalso {
             aceita_retomada: true,
             previd: "sessao-sm-1".to_owned(),
             junta_open_e_features: false,
+            isca_iq: false,
         }
     }
 }
@@ -349,11 +354,21 @@ impl ServidorFalso {
                 } else {
                     Estado::Conectado
                 };
-                return vec![format!(
+                let mut respostas = Vec::new();
+                if self.cfg.isca_iq {
+                    respostas.push(
+                        "<iq xmlns='jabber:client' type='result' id='isca-0'>\
+                         <bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'>\
+                         <jid>lab@lumen.pink/isca</jid></bind></iq>"
+                            .to_owned(),
+                    );
+                }
+                respostas.push(format!(
                     "<iq xmlns='jabber:client' type='result' id='{id}'>\
                      <bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'>\
                      <jid>lab@lumen.pink/{recurso}</jid></bind></iq>"
-                )];
+                ));
+                return respostas;
             }
         }
         if self.estado == Estado::AguardandoSessao

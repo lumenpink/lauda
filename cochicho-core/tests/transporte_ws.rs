@@ -169,6 +169,25 @@ fn sessao_obrigatoria_nas_features_e_estabelecida() {
         "o IQ de sessão devia ter ido ao fio: {:?}",
         srv.registro
     );
+    // Bind e sessão são dois IQs distintos: cada um com seu id,
+    // senão a resposta de um casa com a pergunta do outro.
+    let ids = ids_dos_iqs(&srv.registro);
+    assert_eq!(ids.len(), 2, "bind + sessão = dois IQs: {:?}", srv.registro);
+    assert_ne!(ids[0], ids[1], "cada IQ leva um id próprio");
+}
+
+/// Extrai os `id` dos IQs que o cliente pôs no fio, na ordem.
+fn ids_dos_iqs(registro: &[String]) -> Vec<String> {
+    registro
+        .iter()
+        .filter(|m| m.contains("<iq"))
+        .filter_map(|m| {
+            m.split("id='")
+                .nth(1)
+                .and_then(|resto| resto.split('\'').next())
+                .map(str::to_owned)
+        })
+        .collect()
 }
 
 #[test]
@@ -322,6 +341,78 @@ fn endpoint_sem_wss_e_recusado_sem_abrir_canal() {
         "esperava Configuracao, veio {erro:?}"
     );
     assert_eq!(servidor.borrow().aberturas, 0);
+}
+
+#[test]
+fn iq_com_id_alheio_e_ignorado_durante_o_bind() {
+    let cfg_srv = ConfigServidorFalso {
+        isca_iq: true,
+        ..ConfigServidorFalso::default()
+    };
+    let (fabrica, _servidor) = cenario(cfg_srv);
+    let mut transporte = TransporteWebSocket::new(fabrica);
+    let jid = executar(transporte.conectar(&config()))
+        .expect("a isca não pode sequestrar o bind");
+    assert_eq!(jid.to_string(), "lab@lumen.pink/cochicho-teste");
+    // A isca não some: IQ que chega no meio da negociação é stanza
+    // e pertence ao motor, na ordem do fio.
+    match executar(transporte.proximo()) {
+        EventoFio::Stanza(el) => {
+            assert_eq!(el.name(), "iq");
+            assert_eq!(el.attr("id"), Some("isca-0"));
+        }
+        outra => panic!("esperava a isca como Stanza, veio {outra:?}"),
+    }
+}
+
+#[test]
+fn close_do_servidor_encerra_o_stream() {
+    let (fabrica, servidor) = cenario(ConfigServidorFalso::default());
+    let mut transporte = TransporteWebSocket::new(fabrica);
+    executar(transporte.conectar(&config())).expect("conexão deve completar");
+    servidor
+        .borrow_mut()
+        .injetar("<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>");
+    match executar(transporte.proximo()) {
+        EventoFio::Caiu(ErroTransporte::StreamEncerrado(_)) => {}
+        outra => panic!("esperava Caiu(StreamEncerrado), veio {outra:?}"),
+    }
+}
+
+#[test]
+fn erro_de_stream_vira_stream_encerrado_com_a_condition() {
+    let (fabrica, servidor) = cenario(ConfigServidorFalso::default());
+    let mut transporte = TransporteWebSocket::new(fabrica);
+    executar(transporte.conectar(&config())).expect("conexão deve completar");
+    servidor.borrow_mut().injetar(
+        "<error xmlns='http://etherx.jabber.org/streams'>\
+         <reset xmlns='urn:ietf:params:xml:ns:xmpp-streams'/></error>",
+    );
+    match executar(transporte.proximo()) {
+        EventoFio::Caiu(ErroTransporte::StreamEncerrado(condition)) => {
+            assert_eq!(condition, "reset");
+        }
+        outra => panic!("esperava Caiu(StreamEncerrado), veio {outra:?}"),
+    }
+}
+
+#[test]
+fn elemento_desconhecido_no_fio_e_protocolo_nomeado() {
+    let (fabrica, servidor) = cenario(ConfigServidorFalso::default());
+    let mut transporte = TransporteWebSocket::new(fabrica);
+    executar(transporte.conectar(&config())).expect("conexão deve completar");
+    servidor
+        .borrow_mut()
+        .injetar("<foo xmlns='jabber:client'/>");
+    match executar(transporte.proximo()) {
+        EventoFio::Caiu(ErroTransporte::Protocolo(detalhe)) => {
+            assert!(
+                detalhe.contains("elemento inesperado no fio"),
+                "a recusa deve nomear o elemento: {detalhe}"
+            );
+        }
+        outra => panic!("esperava Caiu(Protocolo), veio {outra:?}"),
+    }
 }
 
 #[test]
