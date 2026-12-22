@@ -219,6 +219,58 @@ fn version_bump_vem_das_variaveis_e_fecha_o_laco_no_github() {
     );
 }
 
+#[test]
+fn deploy_banca_aponta_origin_pelas_variaveis_antes_do_upload() {
+    // #264: o `cccp package upload` resolve host, owner e token a
+    // partir do remote `origin` do checkout — que no GitHub é o
+    // github.com, onde o job não tem token (só o
+    // GAMBI_2LP_IN_TOKEN); o upload morria com "Nenhum token
+    // encontrado para a forja 'github.com'" e nada pousava nos
+    // Generic Packages desde a dev.316. O conserto é o padrão do
+    // #258: o passo de publicação aponta o `origin` pras
+    // coordenadas da forja vindas de vars.FORGE_URL/vars.FORGE_REPO
+    // antes do laço de upload; sem as variáveis, o passo pula
+    // como verde (desacoplamento, #251).
+    let workflow = workflow();
+    let job = secao_do_job(&workflow, "deploy-banca");
+    assert!(
+        !job.is_empty(),
+        "job deploy-banca ausente em .github/workflows/ci.yml"
+    );
+    assert!(
+        job.contains("vars.FORGE_URL"),
+        "deploy-banca deve ler o endereço da forja de vars.FORGE_URL (#264)"
+    );
+    assert!(
+        job.contains("vars.FORGE_REPO"),
+        "deploy-banca deve ler o repo da forja de vars.FORGE_REPO (#264)"
+    );
+    assert!(
+        job.contains("FORGE_URL=\"${FORGE_URL%/}\""),
+        "o passo de publicação deve normalizar a FORGE_URL (barra final), como o version-bump (#264)"
+    );
+    assert!(
+        job.contains("if [ -z \"$FORGE_URL\" ] || [ -z \"${FORGE_REPO:-}\" ]; then"),
+        "sem as variáveis da forja, o passo de publicação deve pular como verde (#264/#251)"
+    );
+    let ajuste = job
+        .find("git remote set-url origin \"${FORGE_URL}/${FORGE_REPO}.git\"")
+        .expect(
+            "o passo de publicação deve apontar o origin pras coordenadas das variáveis (#264)",
+        );
+    let upload = job
+        .find("cccp package upload \"")
+        .expect("o passo de publicação deve seguir subindo via cccp package upload");
+    assert!(
+        ajuste < upload,
+        "o origin deve ser apontado pra forja ANTES do primeiro cccp package upload (#264)"
+    );
+    assert!(
+        !job.contains("gambi.2lp.in/lumen/lauda") && !job.contains("gambi.2lp.in/api/v1"),
+        "as coordenadas git/API da forja não podem ser constantes no job deploy-banca: vêm das variáveis (#264/#251)"
+    );
+}
+
 /// Extrai a seção de um job (indentação de 2 espaços em `jobs:`; a
 /// seção vai até o próximo job no mesmo nível).
 fn secao_do_job(workflow: &str, job: &str) -> String {

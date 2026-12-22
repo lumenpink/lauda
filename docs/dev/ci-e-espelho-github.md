@@ -71,7 +71,14 @@ Jobs:
   casa e nenhum secret de keystore é lido pelo workflow.
 - `deploy-banca` — compila os binários multiarch e publica tudo
   (pacotes, APKs, site) via `cccp package upload` nos Generic
-  Packages da Gambi, pra consumo do Kombinat.
+  Packages da Gambi, pra consumo do Kombinat. O `cccp package
+  upload` resolve host, owner e token a partir do remote `origin`
+  do checkout — que no GitHub é o github.com, onde o job não tem
+  token —, então o passo de publicação aponta o `origin` pras
+  coordenadas da forja antes do upload (correção do #264), com
+  `FORGE_URL`/`FORGE_REPO` de variáveis do repo, no padrão do
+  #258; **sem as variáveis, o passo pula como verde**
+  (desacoplamento, #251).
 - `deploy-server` — build da imagem do servidor e push pro registry
   `gambi.2lp.in`. Nenhum job fala com o obizero: o swap em produção
   é do Kombinat, a partir do que a Banca/registry recebem. O
