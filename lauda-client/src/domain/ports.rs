@@ -125,6 +125,28 @@ pub trait MailApiClient: Send + Sync {
         token: &str,
         bundle: &lauda_types::sieve::SieveScriptBundle,
     ) -> Result<(), ClientError>;
+    /// Aplicação retroativa de regras (ticket #222): prévia sem mover,
+    /// início do job, estado/relatório e cancelamento.
+    async fn preview_rule_apply(
+        &self,
+        token: &str,
+        mailbox: &str,
+    ) -> Result<lauda_types::rule_apply::RuleApplyPreview, ClientError>;
+    async fn start_rule_apply(
+        &self,
+        token: &str,
+        mailbox: &str,
+    ) -> Result<lauda_types::rule_apply::RuleApplyStartResponse, ClientError>;
+    async fn get_rule_apply_status(
+        &self,
+        token: &str,
+        job_id: &str,
+    ) -> Result<lauda_types::rule_apply::RuleApplyJobView, ClientError>;
+    async fn cancel_rule_apply(
+        &self,
+        token: &str,
+        job_id: &str,
+    ) -> Result<bool, ClientError>;
     async fn fetch_index_slice(
         &self,
         token: &str,

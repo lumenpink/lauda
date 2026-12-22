@@ -20,6 +20,7 @@ use tokio_stream::wrappers::BroadcastStream;
 
 use crate::adapters::sqlite_tokens::{SERVICE_TOKEN_PREFIX, SqliteServiceTokenStore};
 use crate::auth::{create_token, verify_token};
+use crate::domain::rule_apply::{RuleApplyError, RuleApplyRegistry, preview_rule_apply};
 use crate::domain::{BackendError, MailBackend};
 
 pub type PushRegistry = Arc<tokio::sync::RwLock<std::collections::HashSet<String>>>;
@@ -33,6 +34,8 @@ pub struct AppState {
     pub calendar_store: Option<Arc<crate::adapters::sqlite_calendar::SqliteCalendarStore>>,
     pub service_token_store: Arc<SqliteServiceTokenStore>,
     pub push_registry: PushRegistry,
+    /// Jobs de aplicação retroativa de regras (lauda#222).
+    pub rule_apply_jobs: Arc<RuleApplyRegistry>,
 }
 
 #[derive(Debug, Clone)]
@@ -913,6 +916,84 @@ async fn put_rules_handler(
     Ok(StatusCode::NO_CONTENT)
 }
 
+fn rule_apply_error_status(err: &RuleApplyError) -> (StatusCode, String) {
+    let status = match err {
+        RuleApplyError::VirtualMailbox => StatusCode::UNPROCESSABLE_ENTITY,
+        RuleApplyError::AlreadyRunning => StatusCode::CONFLICT,
+        RuleApplyError::Backend(BackendError::NotFound(_)) => StatusCode::NOT_FOUND,
+        RuleApplyError::Backend(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    (status, err.to_string())
+}
+
+/// Prévia da aplicação retroativa de regras (lauda#222): contagens por
+/// regra e regras não aplicáveis nomeadas, sem mover nada.
+async fn preview_rule_apply_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(payload): Json<lauda_types::rule_apply::RuleApplyRequest>,
+) -> Result<Json<lauda_types::rule_apply::RuleApplyPreview>, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Admin)?;
+    let preview = preview_rule_apply(state.backend.as_ref(), &auth.username, &payload.mailbox)
+        .await
+        .map_err(|e| rule_apply_error_status(&e))?;
+    Ok(Json(preview))
+}
+
+/// Inicia o job de aplicação retroativa de regras (lauda#222).
+async fn start_rule_apply_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(payload): Json<lauda_types::rule_apply::RuleApplyRequest>,
+) -> Result<
+    (
+        StatusCode,
+        Json<lauda_types::rule_apply::RuleApplyStartResponse>,
+    ),
+    (StatusCode, String),
+> {
+    auth.require_scope(ServiceTokenScope::Admin)?;
+    let job_id = state
+        .rule_apply_jobs
+        .start(state.backend.clone(), &auth.username, &payload.mailbox)
+        .await
+        .map_err(|e| rule_apply_error_status(&e))?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(lauda_types::rule_apply::RuleApplyStartResponse { job_id }),
+    ))
+}
+
+/// Estado e relatório (parcial ou final) de um job de aplicação.
+async fn get_rule_apply_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(job_id): Path<String>,
+) -> Result<Json<lauda_types::rule_apply::RuleApplyJobView>, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Read)?;
+    state
+        .rule_apply_jobs
+        .get(&auth.username, &job_id)
+        .map(Json)
+        .ok_or_else(|| {
+            (
+                StatusCode::NOT_FOUND,
+                format!("Job de aplicação '{job_id}' não encontrado"),
+            )
+        })
+}
+
+/// Sinaliza o cancelamento de um job de aplicação em curso.
+async fn cancel_rule_apply_handler(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(job_id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    auth.require_scope(ServiceTokenScope::Admin)?;
+    let sinalizado = state.rule_apply_jobs.cancel(&auth.username, &job_id);
+    Ok(Json(serde_json::json!({ "cancel_sinalizado": sinalizado })))
+}
+
 fn default_service_token_store() -> Arc<SqliteServiceTokenStore> {
     Arc::new(
         SqliteServiceTokenStore::in_memory()
@@ -967,6 +1048,7 @@ pub fn app_router_with_events_and_tokens(
         calendar_store: None,
         service_token_store,
         push_registry,
+        rule_apply_jobs: Arc::new(RuleApplyRegistry::new()),
     };
 
     build_router(state)
@@ -993,6 +1075,7 @@ pub fn app_router_with_events_tokens_and_stores(
         calendar_store: Some(calendar_store),
         service_token_store,
         push_registry,
+        rule_apply_jobs: Arc::new(RuleApplyRegistry::new()),
     };
 
     build_router(state)
@@ -1013,6 +1096,7 @@ pub fn app_router_with_contacts(
         calendar_store: None,
         service_token_store: default_service_token_store(),
         push_registry,
+        rule_apply_jobs: Arc::new(RuleApplyRegistry::new()),
     };
 
     build_router(state)
@@ -1034,6 +1118,7 @@ pub fn app_router_with_calendar(
         calendar_store: Some(Arc::new(calendar_store)),
         service_token_store: default_service_token_store(),
         push_registry,
+        rule_apply_jobs: Arc::new(RuleApplyRegistry::new()),
     };
 
     build_router(state)
@@ -1136,6 +1221,13 @@ fn build_router(state: AppState) -> Router {
             get(get_attachment_handler),
         )
         .route("/rules", get(get_rules_handler).put(put_rules_handler))
+        .route("/rules/apply/preview", post(preview_rule_apply_handler))
+        .route("/rules/apply", post(start_rule_apply_handler))
+        .route("/rules/apply/{job_id}", get(get_rule_apply_handler))
+        .route(
+            "/rules/apply/{job_id}/cancel",
+            post(cancel_rule_apply_handler),
+        )
         .route("/compose", post(compose_handler))
         .route(
             "/drafts",

@@ -19,6 +19,9 @@ pub struct InMemoryApiClient {
     sent: RwLock<Vec<ComposeForm>>,
     contacts_delta: RwLock<Option<lauda_types::contact::ContactSyncResponse>>,
     calendar_delta: RwLock<Option<crate::domain::ports::CalendarSyncResponse>>,
+    rules: RwLock<Vec<lauda_types::sieve::SieveRule>>,
+    apply_jobs: RwLock<HashMap<String, lauda_types::rule_apply::RuleApplyJobView>>,
+    apply_counter: RwLock<u64>,
 }
 
 impl InMemoryApiClient {
@@ -49,6 +52,11 @@ impl InMemoryApiClient {
 
     pub fn sent_count(&self) -> usize {
         self.sent.read().unwrap().len()
+    }
+
+    /// Define as regras ativas do fake (aplicação retroativa, #222).
+    pub fn set_rules(&self, rules: Vec<lauda_types::sieve::SieveRule>) {
+        *self.rules.write().unwrap() = rules;
     }
 }
 
@@ -489,7 +497,7 @@ impl MailApiClient for InMemoryApiClient {
     ) -> Result<lauda_types::sieve::SieveScriptBundle, ClientError> {
         Ok(lauda_types::sieve::SieveScriptBundle {
             raw_script: String::new(),
-            rules: vec![],
+            rules: self.rules.read().unwrap().clone(),
         })
     }
 
@@ -499,6 +507,175 @@ impl MailApiClient for InMemoryApiClient {
         _bundle: &lauda_types::sieve::SieveScriptBundle,
     ) -> Result<(), ClientError> {
         Ok(())
+    }
+
+    async fn preview_rule_apply(
+        &self,
+        _token: &str,
+        mailbox: &str,
+    ) -> Result<lauda_types::rule_apply::RuleApplyPreview, ClientError> {
+        use lauda_types::rule_apply::{RuleEvalMessage, evaluate_rules};
+        if mailbox.eq_ignore_ascii_case("All") {
+            return Err(ClientError::Internal(
+                "caixa_virtual_nao_suportada: aplicar regras exige uma caixa concreta de origem"
+                    .to_string(),
+            ));
+        }
+        let rules = self.rules.read().unwrap().clone();
+        let msgs = self.messages.read().unwrap();
+        let evals: Vec<RuleEvalMessage> = msgs
+            .get(mailbox)
+            .map(|list| {
+                list.iter()
+                    .map(|m| RuleEvalMessage::from_envelope(&m.envelope))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(evaluate_rules(&rules, mailbox, &evals).preview)
+    }
+
+    async fn start_rule_apply(
+        &self,
+        _token: &str,
+        mailbox: &str,
+    ) -> Result<lauda_types::rule_apply::RuleApplyStartResponse, ClientError> {
+        use lauda_types::rule_apply::{
+            PlannedAction, RuleApplyJobView, RuleApplyReport, RuleApplyRuleReport,
+            RuleApplyStatus, RuleEvalMessage, evaluate_rules,
+        };
+        if mailbox.eq_ignore_ascii_case("All") {
+            return Err(ClientError::Internal(
+                "caixa_virtual_nao_suportada: aplicar regras exige uma caixa concreta de origem"
+                    .to_string(),
+            ));
+        }
+        let rules = self.rules.read().unwrap().clone();
+        let mut msgs = self.messages.write().unwrap();
+        let evals: Vec<RuleEvalMessage> = msgs
+            .get(mailbox)
+            .map(|list| {
+                list.iter()
+                    .map(|m| RuleEvalMessage::from_envelope(&m.envelope))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let evaluation = evaluate_rules(&rules, mailbox, &evals);
+
+        // O fake executa na hora e guarda o job já terminado.
+        let mut report = RuleApplyReport {
+            mailbox: mailbox.to_string(),
+            total_varridas: evaluation.preview.total_varridas,
+            processadas: 0,
+            sem_regra: evaluation.preview.sem_regra,
+            interrompido: false,
+            erro: None,
+            regras: evaluation
+                .preview
+                .regras
+                .iter()
+                .map(|entry| RuleApplyRuleReport {
+                    rule_id: entry.rule_id.clone(),
+                    rule_name: entry.rule_name.clone(),
+                    ..Default::default()
+                })
+                .collect(),
+            nao_aplicaveis: evaluation.preview.nao_aplicaveis.clone(),
+            falhas: Vec::new(),
+        };
+        let bump = |report: &mut RuleApplyReport,
+                    rule_id: &str,
+                    field: fn(&mut RuleApplyRuleReport) -> &mut usize| {
+            if let Some(entry) = report.regras.iter_mut().find(|r| r.rule_id == rule_id) {
+                *field(entry) += 1;
+            }
+        };
+        for plan in &evaluation.plans {
+            if plan.mark_read {
+                if let Some(list) = msgs.get_mut(mailbox)
+                    && let Some(m) = list.iter_mut().find(|m| m.envelope.uid == plan.uid)
+                {
+                    m.envelope.is_read = true;
+                }
+                if let Some(marker) = &plan.mark_read_by {
+                    bump(&mut report, marker, |r| &mut r.marcadas_lidas);
+                }
+            }
+            match &plan.action {
+                PlannedAction::FileInto(dest) => {
+                    if plan.already_at_destination {
+                        if let Some(decider) = &plan.decided_by {
+                            bump(&mut report, decider, |r| &mut r.ja_no_destino);
+                        }
+                    } else {
+                        let moved = msgs.get_mut(mailbox).and_then(|list| {
+                            list.iter()
+                                .position(|m| m.envelope.uid == plan.uid)
+                                .map(|pos| list.remove(pos))
+                        });
+                        if let Some(m) = moved {
+                            msgs.entry(dest.clone()).or_default().push(m);
+                            if let Some(decider) = &plan.decided_by {
+                                bump(&mut report, decider, |r| &mut r.movidas);
+                            }
+                        }
+                    }
+                }
+                PlannedAction::DiscardToTrash => {
+                    let moved = msgs.get_mut(mailbox).and_then(|list| {
+                        list.iter()
+                            .position(|m| m.envelope.uid == plan.uid)
+                            .map(|pos| list.remove(pos))
+                    });
+                    if let Some(m) = moved {
+                        msgs.entry("Trash".to_string()).or_default().push(m);
+                        if let Some(decider) = &plan.decided_by {
+                            bump(&mut report, decider, |r| &mut r.descartadas);
+                        }
+                    }
+                }
+                PlannedAction::None => {}
+            }
+            report.processadas += 1;
+        }
+
+        let job_id = {
+            let mut counter = self.apply_counter.write().unwrap();
+            *counter += 1;
+            format!("fake-apply-{}", *counter)
+        };
+        let view = RuleApplyJobView {
+            job_id: job_id.clone(),
+            status: RuleApplyStatus::Finished,
+            report,
+        };
+        self.apply_jobs.write().unwrap().insert(job_id.clone(), view);
+        Ok(lauda_types::rule_apply::RuleApplyStartResponse { job_id })
+    }
+
+    async fn get_rule_apply_status(
+        &self,
+        _token: &str,
+        job_id: &str,
+    ) -> Result<lauda_types::rule_apply::RuleApplyJobView, ClientError> {
+        self.apply_jobs
+            .read()
+            .unwrap()
+            .get(job_id)
+            .cloned()
+            .ok_or(ClientError::NotFound)
+    }
+
+    async fn cancel_rule_apply(
+        &self,
+        _token: &str,
+        job_id: &str,
+    ) -> Result<bool, ClientError> {
+        // O fake executa na hora: nunca há job rodando pra sinalizar.
+        let jobs = self.apply_jobs.read().unwrap();
+        Ok(matches!(
+            jobs.get(job_id).map(|v| v.status),
+            Some(lauda_types::rule_apply::RuleApplyStatus::Running)
+        ))
     }
 
     async fn fetch_index_slice(

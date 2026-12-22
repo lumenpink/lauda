@@ -636,6 +636,140 @@ impl MailApiClient for HttpApiClient {
         }
     }
 
+    async fn preview_rule_apply(
+        &self,
+        token: &str,
+        mailbox: &str,
+    ) -> Result<lauda_types::rule_apply::RuleApplyPreview, ClientError> {
+        let url = format!("{}/rules/apply/preview", self.base_url);
+        let headers = Self::auth_headers(token)?;
+        let resp = self
+            .client
+            .post(&url)
+            .headers(headers)
+            .json(&lauda_types::rule_apply::RuleApplyRequest {
+                mailbox: mailbox.to_string(),
+            })
+            .send()
+            .await
+            .map_err(|e| ClientError::Network(e.to_string()))?;
+
+        match resp.status() {
+            StatusCode::OK => resp
+                .json::<lauda_types::rule_apply::RuleApplyPreview>()
+                .await
+                .map_err(|e| {
+                    ClientError::Network(format!("Erro ao deserializar prévia: {}", e))
+                }),
+            StatusCode::UNAUTHORIZED => Err(ClientError::AuthFailed),
+            status => Err(ClientError::Network(format!(
+                "Status inesperado na prévia de aplicação de regras: {}",
+                status
+            ))),
+        }
+    }
+
+    async fn start_rule_apply(
+        &self,
+        token: &str,
+        mailbox: &str,
+    ) -> Result<lauda_types::rule_apply::RuleApplyStartResponse, ClientError> {
+        let url = format!("{}/rules/apply", self.base_url);
+        let headers = Self::auth_headers(token)?;
+        let resp = self
+            .client
+            .post(&url)
+            .headers(headers)
+            .json(&lauda_types::rule_apply::RuleApplyRequest {
+                mailbox: mailbox.to_string(),
+            })
+            .send()
+            .await
+            .map_err(|e| ClientError::Network(e.to_string()))?;
+
+        match resp.status() {
+            StatusCode::OK | StatusCode::ACCEPTED => resp
+                .json::<lauda_types::rule_apply::RuleApplyStartResponse>()
+                .await
+                .map_err(|e| {
+                    ClientError::Network(format!("Erro ao deserializar início do job: {}", e))
+                }),
+            StatusCode::UNAUTHORIZED => Err(ClientError::AuthFailed),
+            status => Err(ClientError::Network(format!(
+                "Status inesperado ao iniciar aplicação de regras: {}",
+                status
+            ))),
+        }
+    }
+
+    async fn get_rule_apply_status(
+        &self,
+        token: &str,
+        job_id: &str,
+    ) -> Result<lauda_types::rule_apply::RuleApplyJobView, ClientError> {
+        let url = format!("{}/rules/apply/{}", self.base_url, job_id);
+        let headers = Self::auth_headers(token)?;
+        let resp = self
+            .client
+            .get(&url)
+            .headers(headers)
+            .send()
+            .await
+            .map_err(|e| ClientError::Network(e.to_string()))?;
+
+        match resp.status() {
+            StatusCode::OK => resp
+                .json::<lauda_types::rule_apply::RuleApplyJobView>()
+                .await
+                .map_err(|e| {
+                    ClientError::Network(format!("Erro ao deserializar estado do job: {}", e))
+                }),
+            StatusCode::UNAUTHORIZED => Err(ClientError::AuthFailed),
+            StatusCode::NOT_FOUND => Err(ClientError::NotFound),
+            status => Err(ClientError::Network(format!(
+                "Status inesperado ao consultar job de aplicação: {}",
+                status
+            ))),
+        }
+    }
+
+    async fn cancel_rule_apply(
+        &self,
+        token: &str,
+        job_id: &str,
+    ) -> Result<bool, ClientError> {
+        let url = format!("{}/rules/apply/{}/cancel", self.base_url, job_id);
+        let headers = Self::auth_headers(token)?;
+        let resp = self
+            .client
+            .post(&url)
+            .headers(headers)
+            .send()
+            .await
+            .map_err(|e| ClientError::Network(e.to_string()))?;
+
+        match resp.status() {
+            StatusCode::OK => {
+                let body = resp
+                    .json::<serde_json::Value>()
+                    .await
+                    .map_err(|e| {
+                        ClientError::Network(format!(
+                            "Erro ao deserializar cancelamento: {}",
+                            e
+                        ))
+                    })?;
+                Ok(body["cancel_sinalizado"].as_bool().unwrap_or(false))
+            }
+            StatusCode::UNAUTHORIZED => Err(ClientError::AuthFailed),
+            StatusCode::NOT_FOUND => Err(ClientError::NotFound),
+            status => Err(ClientError::Network(format!(
+                "Status inesperado ao cancelar job de aplicação: {}",
+                status
+            ))),
+        }
+    }
+
     async fn fetch_index_slice(
         &self,
         token: &str,

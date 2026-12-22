@@ -24,7 +24,7 @@ use lauda_types::{
 use tokio::sync::Semaphore;
 use tower::ServiceExt;
 
-const TEST_SECRET: <redacted>
+const TEST_SECRET: &str = "segredo-super-secreto-de-teste-123456";
 
 const SCRIPT_PROJETOS: &str = "require [\"fileinto\", \"imap4flags\"];\n\n# rule:[Do chefe]\nif header :contains \"from\" \"chefe@example.com\" {\n    fileinto \"Projetos\";\n    stop;\n}\n";
 
@@ -159,7 +159,7 @@ async fn maildir_aplicacao_move_descarta_e_relata_igual_a_previa() {
         .await
         .unwrap();
 
-    let preview = preview_rule_apply(&backend, "lumen", "INBOX")
+    let preview = preview_rule_apply(backend.as_ref(), "lumen", "INBOX")
         .await
         .unwrap();
 
@@ -267,8 +267,13 @@ impl MailBackend for GatedBackend {
         dest: &str,
         uid: u32,
     ) -> Result<(), BackendError> {
-        self.moves_started.fetch_add(1, Ordering::SeqCst);
-        let _permit = self.permits.acquire().await.unwrap();
+        let iniciadas = self.moves_started.fetch_add(1, Ordering::SeqCst) + 1;
+        if iniciadas > 3 {
+            // Da 4ª em diante, trava no portão até o teste liberar —
+            // o job é sequencial, então semáforo com permissões não
+            // bloquearia nada sozinho.
+            let _permit = self.permits.acquire().await.unwrap();
+        }
         self.inner.move_message(u, src, dest, uid).await
     }
     async fn get_attachment(
@@ -315,8 +320,9 @@ async fn interrupcao_no_meio_deixa_estado_consistente_e_relatorio_parcial() {
         .await
         .unwrap();
 
-    // 3 permissões: 3 movimentações andam, a 4ª começa e trava no portão.
-    let permits = Arc::new(Semaphore::new(3));
+    // Portão fechado (0 permissões): 3 movimentações andam livres,
+    // a 4ª começa e trava no portão até o teste liberar.
+    let permits = Arc::new(Semaphore::new(0));
     let moves_started = Arc::new(AtomicUsize::new(0));
     let gated = Arc::new(GatedBackend {
         inner: inner.clone(),
