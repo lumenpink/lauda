@@ -1,13 +1,22 @@
 # ==============================================================================
 # Lauda Server — Dockerfile Multi-Stage Minimalista
 # ==============================================================================
-FROM gambi.2lp.in/lumen/gost-ci-cross:latest AS builder
+FROM ghcr.io/lumenpink/gost-ci-cross:latest AS builder
 
 WORKDIR /usr/src
 
-# Configurar registros canônicos para crates.io e pacotes da gambi no obizero
+# Fonte de crates vigente (#217; correção do #261): crates.io direto +
+# registro gambi declarado, sem source replacement — a fonte antiga
+# foi descomissionada e só respondia pela tailnet. A declaração é
+# gravada por cima da config da home do root e, quando o CARGO_HOME
+# da imagem aponta pra outro lugar, também nele: quem lê o cargo é
+# o CARGO_HOME, e a gravação precisa valer mesmo se a base trouxer
+# config própria (armadilha do quati#26 aplicada ao build da imagem).
 RUN mkdir -p /root/.cargo && \
-    printf '[source.crates-io]\nreplace-with = "sovereign-crates"\n\n[registries.sovereign-crates]\nindex = "sparse+https://crates.2lp.in/index/"\n\n[registries.gambi]\nindex = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"\n' > /root/.cargo/config.toml
+    printf '[registries.gambi]\nindex = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"\n' > /root/.cargo/config.toml && \
+    if [ -n "${CARGO_HOME:-}" ] && [ "$CARGO_HOME" != "/root/.cargo" ]; then \
+      mkdir -p "$CARGO_HOME" && cp /root/.cargo/config.toml "$CARGO_HOME/config.toml"; \
+    fi
 
 WORKDIR /usr/src/lauda
 
@@ -24,7 +33,7 @@ RUN cargo build --release --bin lauda-server
 # ==============================================================================
 # Estágio de Execução (Debian Slim Minimal)
 # ==============================================================================
-FROM gambi.2lp.in/lumen/mirror-debian:bookworm-slim
+FROM debian:bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \

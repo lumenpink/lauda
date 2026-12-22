@@ -74,7 +74,15 @@ Jobs:
   Packages da Gambi, pra consumo do Kombinat.
 - `deploy-server` — build da imagem do servidor e push pro registry
   `gambi.2lp.in`. Nenhum job fala com o obizero: o swap em produção
-  é do Kombinat, a partir do que a Banca/registry recebem.
+  é do Kombinat, a partir do que a Banca/registry recebem. O
+  `Dockerfile` do servidor não usa recurso só de casa (correção do
+  #261): builder é a gêmea GHCR da imagem hermética
+  (`ghcr.io/lumenpink/gost-ci-cross`), o estágio de execução é o
+  `debian:bookworm-slim` público, e a fonte de crates dentro do
+  build é a vigente do #217 (crates.io direto + registro `gambi`
+  declarado, sem replacement), gravada por cima da config do
+  `CARGO_HOME` da imagem. O push pro registro de casa é o destino
+  da entrega, não insumo do build.
 
 ## Segredos (GitHub, registrados pela owner)
 
