@@ -1,0 +1,23 @@
+[package]
+name = "cochicho-core"
+version = "0.6.0-dev.380+20261222.42eaf87"
+edition = "2024"
+authors = ["Lumen <lumen@2lp.in>"]
+description = "Núcleo do Cochicho, o cliente XMPP completo: as portas do núcleo e o transporte direto (WebSocket RFC 7395 + SASL)"
+license = "GPL-3.0"
+
+[dependencies]
+jid = "0.12"
+minidom = "0.19"
+rxml = { version = "0.14", features = ["macros"] }
+sasl = "0.5"
+
+[dev-dependencies]
+base64 = "0.22"
+hmac = "0.12"
+pbkdf2 = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+
+[lints]
+workspace = true
