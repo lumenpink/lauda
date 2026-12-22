@@ -67,6 +67,11 @@ depois que o `conectar` devolveu. Por isso:
   `<enabled/>` (`Ativado`) e `<failed/>` (`Falhou`) pro motor contar,
   enfileirar e pedir ack como quiser. O transporte não conta stanza
   nenhuma.
+- O desfecho da retomada do `conectar` também chega ao motor como
+  primeiro evento do `proximo`: `Retomado { h }` com o contador do
+  servidor (pra o motor ressincronizar sem rodada extra) ou `Falhou`
+  quando o `<resume/>` foi recusado e o `conectar` caiu pro bind —
+  a morte da sessão SM é fato do motor, não detalhe do handshake.
 
 ### 4. Endpoint resolvido vem na configuração; host-meta é da casca
 

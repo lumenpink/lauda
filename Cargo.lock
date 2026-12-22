@@ -674,6 +674,7 @@ name = "cochicho-core"
 version = "0.6.0-dev.380+20261222.42eaf87"
 dependencies = [
  "base64 0.22.1",
+ "getrandom 0.2.17",
  "hmac",
  "jid",
  "minidom",

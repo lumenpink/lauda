@@ -7,13 +7,20 @@ description = "Núcleo do Cochicho, o cliente XMPP completo: as portas do núcle
 license = "GPL-3.0"
 
 [dependencies]
+base64 = "0.22"
 jid = "0.12"
 minidom = "0.19"
 rxml = { version = "0.14", features = ["macros"] }
 sasl = "0.5"
 
+# No wasm32, o getrandom (puxado pela crate sasl pro nonce do SCRAM)
+# precisa do backend js — o mesmo ajuste de uma linha da prova WASM
+# da cripto (spec de desenho, §5.1). Fora do wasm, esta seção não
+# muda nada.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+
 [dev-dependencies]
-base64 = "0.22"
 hmac = "0.12"
 pbkdf2 = "0.12"
 sha1 = "0.10"
