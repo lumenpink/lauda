@@ -255,7 +255,9 @@ fn deploy_banca_aponta_origin_pelas_variaveis_antes_do_upload() {
     );
     let ajuste = job
         .find("git remote set-url origin \"${FORGE_URL}/${FORGE_REPO}.git\"")
-        .expect("o passo de publicação deve apontar o origin pras coordenadas das variáveis (#264)");
+        .expect(
+            "o passo de publicação deve apontar o origin pras coordenadas das variáveis (#264)",
+        );
     let upload = job
         .find("cccp package upload \"")
         .expect("o passo de publicação deve seguir subindo via cccp package upload");
