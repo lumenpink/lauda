@@ -133,10 +133,7 @@ impl RuleApplyRegistry {
         if is_virtual_all_mailbox(mailbox) {
             return Err(RuleApplyError::VirtualMailbox);
         }
-        let job_id = format!(
-            "apply-{}",
-            self.counter.fetch_add(1, Ordering::SeqCst) + 1
-        );
+        let job_id = format!("apply-{}", self.counter.fetch_add(1, Ordering::SeqCst) + 1);
         let slot = Arc::new(JobSlot {
             username: username.to_string(),
             mailbox: mailbox.to_string(),
@@ -298,7 +295,10 @@ async fn execute(
                         bump_rule_report(&mut report, decider, |r| &mut r.ja_no_destino);
                     }
                 } else {
-                    match backend.move_message(username, mailbox, dest, plan.uid).await {
+                    match backend
+                        .move_message(username, mailbox, dest, plan.uid)
+                        .await
+                    {
                         Ok(()) => {
                             if let Some(decider) = &plan.decided_by {
                                 bump_rule_report(&mut report, decider, |r| &mut r.movidas);

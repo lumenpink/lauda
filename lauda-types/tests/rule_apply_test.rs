@@ -4,17 +4,11 @@
 //! metadados indexados (remetente/assunto/To) e produz, numa passada só,
 //! a prévia com contagens e o plano por mensagem.
 
-use lauda_types::rule_apply::{
-    PlannedAction, RuleEvalMessage, evaluate_rules,
-};
-use lauda_types::sieve::{ConditionField, MatchType, SieveAction, SieveCondition, SieveRule};
 use lauda_types::MessageEnvelope;
+use lauda_types::rule_apply::{PlannedAction, RuleEvalMessage, evaluate_rules};
+use lauda_types::sieve::{ConditionField, MatchType, SieveAction, SieveCondition, SieveRule};
 
-fn rule(
-    id: &str,
-    conditions: Vec<SieveCondition>,
-    actions: Vec<SieveAction>,
-) -> SieveRule {
+fn rule(id: &str, conditions: Vec<SieveCondition>, actions: Vec<SieveAction>) -> SieveRule {
     SieveRule {
         id: id.to_string(),
         name: format!("Regra {id}"),
@@ -72,7 +66,10 @@ fn contains_from_fileinto_conta_movimentacoes() {
     assert!(ev.preview.nao_aplicaveis.is_empty());
 
     let plan1 = ev.plans.iter().find(|p| p.uid == 1).unwrap();
-    assert_eq!(plan1.action, PlannedAction::FileInto("Projetos".to_string()));
+    assert_eq!(
+        plan1.action,
+        PlannedAction::FileInto("Projetos".to_string())
+    );
     assert_eq!(plan1.decided_by.as_deref(), Some("r1"));
     let plan2 = ev.plans.iter().find(|p| p.uid == 2).unwrap();
     assert_eq!(plan2.action, PlannedAction::None);
@@ -123,17 +120,27 @@ fn anyof_e_allof_respeitam_match_all() {
         cond(ConditionField::From, MatchType::Contains, "example.com"),
         cond(ConditionField::Subject, MatchType::Contains, "urgente"),
     ];
-    let mut anyof = rule("any", conds.clone(), vec![SieveAction::FileInto("A".into())]);
+    let mut anyof = rule(
+        "any",
+        conds.clone(),
+        vec![SieveAction::FileInto("A".into())],
+    );
     anyof.match_all = false;
     let allof = rule("all", conds, vec![SieveAction::FileInto("B".into())]);
 
     let msgs = vec![msg(1, "x@example.com", "normal", None)];
 
     let ev_any = evaluate_rules(&[anyof], "INBOX", &msgs);
-    assert_eq!(ev_any.preview.regras[0].movimentacoes, 1, "anyof casa com um");
+    assert_eq!(
+        ev_any.preview.regras[0].movimentacoes, 1,
+        "anyof casa com um"
+    );
 
     let ev_all = evaluate_rules(&[allof], "INBOX", &msgs);
-    assert_eq!(ev_all.preview.regras[0].movimentacoes, 0, "allof exige os dois");
+    assert_eq!(
+        ev_all.preview.regras[0].movimentacoes, 0,
+        "allof exige os dois"
+    );
     assert_eq!(ev_all.preview.sem_regra, 1);
 }
 
@@ -310,8 +317,15 @@ fn fileinto_pra_propria_caixa_conta_ja_no_destino() {
 
 #[test]
 fn catch_all_sem_condicoes_casa_tudo() {
-    let rules = vec![rule("tudo", vec![], vec![SieveAction::FileInto("Geral".into())])];
-    let msgs = vec![msg(1, "a@x.in", "oi", None), msg(2, "b@x.in", "tchau", None)];
+    let rules = vec![rule(
+        "tudo",
+        vec![],
+        vec![SieveAction::FileInto("Geral".into())],
+    )];
+    let msgs = vec![
+        msg(1, "a@x.in", "oi", None),
+        msg(2, "b@x.in", "tchau", None),
+    ];
     let ev = evaluate_rules(&rules, "INBOX", &msgs);
     assert_eq!(ev.preview.regras[0].movimentacoes, 2);
     assert_eq!(ev.preview.sem_regra, 0);

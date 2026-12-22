@@ -658,9 +658,7 @@ impl MailApiClient for HttpApiClient {
             StatusCode::OK => resp
                 .json::<lauda_types::rule_apply::RuleApplyPreview>()
                 .await
-                .map_err(|e| {
-                    ClientError::Network(format!("Erro ao deserializar prévia: {}", e))
-                }),
+                .map_err(|e| ClientError::Network(format!("Erro ao deserializar prévia: {}", e))),
             StatusCode::UNAUTHORIZED => Err(ClientError::AuthFailed),
             status => Err(ClientError::Network(format!(
                 "Status inesperado na prévia de aplicação de regras: {}",
@@ -733,11 +731,7 @@ impl MailApiClient for HttpApiClient {
         }
     }
 
-    async fn cancel_rule_apply(
-        &self,
-        token: &str,
-        job_id: &str,
-    ) -> Result<bool, ClientError> {
+    async fn cancel_rule_apply(&self, token: &str, job_id: &str) -> Result<bool, ClientError> {
         let url = format!("{}/rules/apply/{}/cancel", self.base_url, job_id);
         let headers = Self::auth_headers(token)?;
         let resp = self
@@ -750,15 +744,9 @@ impl MailApiClient for HttpApiClient {
 
         match resp.status() {
             StatusCode::OK => {
-                let body = resp
-                    .json::<serde_json::Value>()
-                    .await
-                    .map_err(|e| {
-                        ClientError::Network(format!(
-                            "Erro ao deserializar cancelamento: {}",
-                            e
-                        ))
-                    })?;
+                let body = resp.json::<serde_json::Value>().await.map_err(|e| {
+                    ClientError::Network(format!("Erro ao deserializar cancelamento: {}", e))
+                })?;
                 Ok(body["cancel_sinalizado"].as_bool().unwrap_or(false))
             }
             StatusCode::UNAUTHORIZED => Err(ClientError::AuthFailed),

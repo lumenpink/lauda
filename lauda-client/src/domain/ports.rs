@@ -142,11 +142,7 @@ pub trait MailApiClient: Send + Sync {
         token: &str,
         job_id: &str,
     ) -> Result<lauda_types::rule_apply::RuleApplyJobView, ClientError>;
-    async fn cancel_rule_apply(
-        &self,
-        token: &str,
-        job_id: &str,
-    ) -> Result<bool, ClientError>;
+    async fn cancel_rule_apply(&self, token: &str, job_id: &str) -> Result<bool, ClientError>;
     async fn fetch_index_slice(
         &self,
         token: &str,

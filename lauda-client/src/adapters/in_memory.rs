@@ -540,8 +540,8 @@ impl MailApiClient for InMemoryApiClient {
         mailbox: &str,
     ) -> Result<lauda_types::rule_apply::RuleApplyStartResponse, ClientError> {
         use lauda_types::rule_apply::{
-            PlannedAction, RuleApplyJobView, RuleApplyReport, RuleApplyRuleReport,
-            RuleApplyStatus, RuleEvalMessage, evaluate_rules,
+            PlannedAction, RuleApplyJobView, RuleApplyReport, RuleApplyRuleReport, RuleApplyStatus,
+            RuleEvalMessage, evaluate_rules,
         };
         if mailbox.eq_ignore_ascii_case("All") {
             return Err(ClientError::Internal(
@@ -648,7 +648,10 @@ impl MailApiClient for InMemoryApiClient {
             status: RuleApplyStatus::Finished,
             report,
         };
-        self.apply_jobs.write().unwrap().insert(job_id.clone(), view);
+        self.apply_jobs
+            .write()
+            .unwrap()
+            .insert(job_id.clone(), view);
         Ok(lauda_types::rule_apply::RuleApplyStartResponse { job_id })
     }
 
@@ -665,11 +668,7 @@ impl MailApiClient for InMemoryApiClient {
             .ok_or(ClientError::NotFound)
     }
 
-    async fn cancel_rule_apply(
-        &self,
-        _token: &str,
-        job_id: &str,
-    ) -> Result<bool, ClientError> {
+    async fn cancel_rule_apply(&self, _token: &str, job_id: &str) -> Result<bool, ClientError> {
         // O fake executa na hora: nunca há job rodando pra sinalizar.
         let jobs = self.apply_jobs.read().unwrap();
         Ok(matches!(

@@ -317,8 +317,7 @@ pub fn evaluate_rules(
                     }
                     SieveAction::FileInto(dest) => {
                         plan.decided_by = Some(rule.id.clone());
-                        plan.already_at_destination =
-                            dest.eq_ignore_ascii_case(source_mailbox);
+                        plan.already_at_destination = dest.eq_ignore_ascii_case(source_mailbox);
                         plan.action = PlannedAction::FileInto(dest.clone());
                         break 'regras;
                     }

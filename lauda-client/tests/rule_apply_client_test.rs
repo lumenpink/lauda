@@ -60,7 +60,10 @@ async fn cliente_previa_nao_move_e_aplicacao_relata() {
     assert_eq!(preview.regras[0].movimentacoes, 2);
 
     // Prévia não moveu nada
-    let inbox = client.list_messages("token", "INBOX", None, None).await.unwrap();
+    let inbox = client
+        .list_messages("token", "INBOX", None, None)
+        .await
+        .unwrap();
     assert_eq!(inbox.len(), 3);
 
     let started = client.start_rule_apply("token", "INBOX").await.unwrap();
@@ -72,7 +75,10 @@ async fn cliente_previa_nao_move_e_aplicacao_relata() {
     assert_eq!(view.report.regras[0].movidas, 2);
     assert!(view.report.falhas.is_empty());
 
-    let inbox = client.list_messages("token", "INBOX", None, None).await.unwrap();
+    let inbox = client
+        .list_messages("token", "INBOX", None, None)
+        .await
+        .unwrap();
     assert_eq!(inbox.len(), 1);
     let projetos = client
         .list_messages("token", "Projetos", None, None)

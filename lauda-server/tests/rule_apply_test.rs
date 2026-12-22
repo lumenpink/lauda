@@ -131,7 +131,8 @@ async fn maildir_previa_conta_sem_mover_nada() {
     assert_eq!(preview.nao_aplicaveis.len(), 1);
     assert_eq!(preview.nao_aplicaveis[0].rule_name, "Lista dev");
     assert_eq!(
-        preview.nao_aplicaveis[0].motivo, "campo_nao_indexado:list-id"
+        preview.nao_aplicaveis[0].motivo,
+        "campo_nao_indexado:list-id"
     );
 
     // Prévia não move nada
@@ -285,10 +286,7 @@ impl MailBackend for GatedBackend {
     ) -> Result<(String, String, Vec<u8>), BackendError> {
         self.inner.get_attachment(u, m, uid, id).await
     }
-    async fn list_contacts(
-        &self,
-        u: &str,
-    ) -> Result<Vec<lauda_types::ContactInfo>, BackendError> {
+    async fn list_contacts(&self, u: &str) -> Result<Vec<lauda_types::ContactInfo>, BackendError> {
         self.inner.list_contacts(u).await
     }
     async fn search_messages(
@@ -331,10 +329,7 @@ async fn interrupcao_no_meio_deixa_estado_consistente_e_relatorio_parcial() {
     });
 
     let registry = RuleApplyRegistry::new();
-    let job_id = registry
-        .start(gated, "lumen", "INBOX")
-        .await
-        .unwrap();
+    let job_id = registry.start(gated, "lumen", "INBOX").await.unwrap();
 
     // Espera a 4ª movimentação começar (e travar sem permissão)
     for _ in 0..500 {
@@ -352,7 +347,10 @@ async fn interrupcao_no_meio_deixa_estado_consistente_e_relatorio_parcial() {
         moves_started: moves_started.clone(),
     });
     let segundo = registry.start(gated2, "lumen", "INBOX").await;
-    assert!(segundo.is_err(), "job concorrente na mesma caixa é recusado");
+    assert!(
+        segundo.is_err(),
+        "job concorrente na mesma caixa é recusado"
+    );
 
     // Cancela e libera o portão: a 4ª movimentação conclui e o job para
     assert!(registry.cancel("lumen", &job_id));
@@ -505,7 +503,10 @@ async fn api_previa_aplicacao_e_status() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "corpo: {body}");
-    assert!(body.contains("caixa_virtual_nao_suportada"), "corpo: {body}");
+    assert!(
+        body.contains("caixa_virtual_nao_suportada"),
+        "corpo: {body}"
+    );
 
     // Aplicação
     let (status, body) = call(

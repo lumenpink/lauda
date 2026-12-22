@@ -107,8 +107,7 @@ pub fn RulesView(
 
     // Aplicação retroativa de regras (lauda#222)
     let mut apply_mailbox = use_signal(|| "INBOX".to_string());
-    let mut apply_preview =
-        use_signal(|| None::<lauda_types::rule_apply::RuleApplyPreview>);
+    let mut apply_preview = use_signal(|| None::<lauda_types::rule_apply::RuleApplyPreview>);
     let mut apply_job = use_signal(|| None::<lauda_types::rule_apply::RuleApplyJobView>);
     let mut apply_busy = use_signal(|| false);
 
@@ -159,16 +158,10 @@ pub fn RulesView(
                                 break;
                             }
                         }
-                        crate::domain::time::async_sleep(
-                            std::time::Duration::from_secs(1),
-                        )
-                        .await;
+                        crate::domain::time::async_sleep(std::time::Duration::from_secs(1)).await;
                     },
                     Err(e) => {
-                        status_msg.set(Some((
-                            format!("Erro ao aplicar as regras: {}", e),
-                            true,
-                        )));
+                        status_msg.set(Some((format!("Erro ao aplicar as regras: {}", e), true)));
                     }
                 }
                 apply_busy.set(false);
