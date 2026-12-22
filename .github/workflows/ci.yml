@@ -394,6 +394,11 @@ jobs:
       image: ghcr.io/lumenpink/gost-ci-cross:latest
     env:
       GAMBI_2LP_IN_TOKEN: ${{ secrets.GAMBI_2LP_IN_TOKEN }}
+      # Coordenadas da forja por variáveis do repo (#264, na regra
+      # de desacoplamento do #251): sem elas, o passo de publicação
+      # pula como verde.
+      FORGE_URL: ${{ vars.FORGE_URL }}
+      FORGE_REPO: ${{ vars.FORGE_REPO }}
     steps:
       - name: "Checkout repository"
         uses: actions/checkout@v4
@@ -508,6 +513,21 @@ jobs:
         env:
           GAMBI_2LP_IN_TOKEN: ${{ secrets.REGISTRY_TOKEN || secrets.GAMBI_2LP_IN_TOKEN || secrets.FORGEJO_TOKEN }}
         run: |
+          # O `cccp package upload` resolve host, owner e token a
+          # partir do remote `origin` do checkout — que no GitHub é
+          # o github.com, onde este job não tem token (só o
+          # GAMBI_2LP_IN_TOKEN): sem o ajuste, o upload morre com
+          # "Nenhum token encontrado para a forja 'github.com'"
+          # (#264). Apontar o origin pras coordenadas da forja
+          # vindas das variáveis do repo, como o version-bump faz
+          # (#258). Desacoplamento (#251): sem as variáveis, este
+          # repo não é a fábrica e o passo pula como verde.
+          FORGE_URL="${FORGE_URL%/}"
+          if [ -z "$FORGE_URL" ] || [ -z "${FORGE_REPO:-}" ]; then
+            echo "FORGE_URL/FORGE_REPO não configuradas neste repo; publicação pulada (verde por desenho, #264)."
+            exit 0
+          fi
+          git remote set-url origin "${FORGE_URL}/${FORGE_REPO}.git"
           VERSION="${{ steps.meta.outputs.version }}"
           for PKG in dist/packages/*; do
             [ -f "$PKG" ] || continue
