@@ -8,15 +8,15 @@ use std::collections::VecDeque;
 use std::io::Cursor;
 use std::str::FromStr;
 
-use base64::engine::general_purpose::STANDARD as Base64;
 use base64::Engine;
+use base64::engine::general_purpose::STANDARD as Base64;
 use jid::FullJid;
 use minidom::Element;
 use rxml::xml_ncname;
-use sasl::client::mechanisms::Scram;
 use sasl::client::Mechanism;
-use sasl::common::scram::{ScramProvider, Sha1, Sha256};
+use sasl::client::mechanisms::Scram;
 use sasl::common::Credentials;
+use sasl::common::scram::{ScramProvider, Sha1, Sha256};
 
 use crate::canal::{CanalMensagens, FabricaCanal};
 use crate::porta::{ConfigConexao, ErroTransporte, EventoFio, NonzaSm, TransporteXmpp};
@@ -251,14 +251,14 @@ impl<F: FabricaCanal> TransporteWebSocket<F> {
                 .build();
             bind = bind.append(el_recurso);
         }
-        let resposta = self.iq_set(bind.build(), ErroTransporte::BindRecusado).await?;
+        let resposta = self
+            .iq_set(bind.build(), ErroTransporte::BindRecusado)
+            .await?;
         let texto_jid = resposta
             .get_child("bind", NS_BIND)
             .and_then(|b| b.get_child("jid", NS_BIND))
             .map(|j| j.text())
-            .ok_or_else(|| {
-                ErroTransporte::BindRecusado("resposta de bind sem <jid>".to_owned())
-            })?;
+            .ok_or_else(|| ErroTransporte::BindRecusado("resposta de bind sem <jid>".to_owned()))?;
         FullJid::from_str(&texto_jid)
             .map_err(|e| ErroTransporte::BindRecusado(format!("jid do bind inválido: {e}")))
     }
@@ -299,7 +299,8 @@ impl<F: FabricaCanal> TransporteWebSocket<F> {
             }
             // <failed/>: a sessão SM morreu. O motor é avisado pelo
             // primeiro evento e decide o reenvio; aqui cai pro bind.
-            self.pendentes.push_back(EventoFio::NonzaSm(NonzaSm::Falhou));
+            self.pendentes
+                .push_back(EventoFio::NonzaSm(NonzaSm::Falhou));
         }
 
         if features.get_child("bind", NS_BIND).is_none() {
@@ -453,9 +454,8 @@ fn analisar_mensagem(texto: &str) -> Result<Vec<Element>, ErroTransporte> {
             return Ok(elementos);
         }
         let mut cursor = Cursor::new(resto.as_bytes());
-        let el = Element::from_reader(&mut cursor).map_err(|e| {
-            ErroTransporte::Protocolo(format!("xml inválido no fio: {e}"))
-        })?;
+        let el = Element::from_reader(&mut cursor)
+            .map_err(|e| ErroTransporte::Protocolo(format!("xml inválido no fio: {e}")))?;
         let consumido = cursor.position() as usize;
         elementos.push(el);
         resto = &resto[consumido..];

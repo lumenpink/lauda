@@ -10,7 +10,7 @@ use cochicho_core::{
     ConfigConexao, ErroTransporte, EventoFio, NonzaSm, RetomadaSm, TransporteWebSocket,
     TransporteXmpp,
 };
-use comum::{cenario, executar, ConfigServidorFalso};
+use comum::{ConfigServidorFalso, cenario, executar};
 use jid::{BareJid, FullJid};
 use minidom::Element;
 use rxml::xml_ncname;
@@ -233,9 +233,7 @@ fn sm_enable_ack_e_stanza_do_servidor() {
     match executar(transporte.proximo()) {
         EventoFio::Stanza(el) => {
             assert_eq!(el.name(), "message");
-            let corpo = el
-                .get_child("body", NS_CLIENT)
-                .expect("mensagem tem corpo");
+            let corpo = el.get_child("body", NS_CLIENT).expect("mensagem tem corpo");
             assert_eq!(corpo.text(), "resposta");
         }
         outra => panic!("esperava Stanza, veio {outra:?}"),
@@ -252,8 +250,7 @@ fn queda_e_reportada_e_reconexao_com_retomada_funciona() {
         EventoFio::NonzaSm(NonzaSm::Ativado { .. }) => {}
         outra => panic!("esperava Ativado, veio {outra:?}"),
     }
-    executar(transporte.enviar(elemento_mensagem("antes da queda")))
-        .expect("mensagem sai");
+    executar(transporte.enviar(elemento_mensagem("antes da queda"))).expect("mensagem sai");
 
     servidor.borrow_mut().derrubar();
     match executar(transporte.proximo()) {
@@ -351,8 +348,7 @@ fn iq_com_id_alheio_e_ignorado_durante_o_bind() {
     };
     let (fabrica, _servidor) = cenario(cfg_srv);
     let mut transporte = TransporteWebSocket::new(fabrica);
-    let jid = executar(transporte.conectar(&config()))
-        .expect("a isca não pode sequestrar o bind");
+    let jid = executar(transporte.conectar(&config())).expect("a isca não pode sequestrar o bind");
     assert_eq!(jid.to_string(), "lab@lumen.pink/cochicho-teste");
     // A isca não some: IQ que chega no meio da negociação é stanza
     // e pertence ao motor, na ordem do fio.

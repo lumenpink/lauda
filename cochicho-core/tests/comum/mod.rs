@@ -16,8 +16,8 @@ use std::io::Cursor;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
-use base64::engine::general_purpose::STANDARD as Base64;
 use base64::Engine;
+use base64::engine::general_purpose::STANDARD as Base64;
 use cochicho_core::{CanalMensagens, ErroTransporte, FabricaCanal};
 use hmac::{Hmac, Mac};
 use minidom::Element;
@@ -238,9 +238,7 @@ impl ServidorFalso {
     }
 
     fn open_resposta(&self) -> String {
-        format!(
-            "<open xmlns='{NS_FRAMING}' from='lumen.pink' id='fluxo-1' version='1.0'/>"
-        )
+        format!("<open xmlns='{NS_FRAMING}' from='lumen.pink' id='fluxo-1' version='1.0'/>")
     }
 
     fn processar_open(&mut self) -> Vec<String> {
@@ -342,34 +340,34 @@ impl ServidorFalso {
 
     fn processar_iq(&mut self, el: &Element) -> Vec<String> {
         let id = el.attr("id").unwrap_or_default().to_owned();
-        if self.estado == Estado::AguardandoBindOuRetomada {
-            if let Some(bind) = el.get_child("bind", "urn:ietf:params:xml:ns:xmpp-bind") {
-                let recurso = bind
-                    .get_child("resource", "urn:ietf:params:xml:ns:xmpp-bind")
-                    .map(|r| r.text())
-                    .filter(|r| !r.is_empty())
-                    .unwrap_or_else(|| self.cfg.recurso_servidor.clone());
-                self.estado = if self.cfg.sessao_obrigatoria {
-                    Estado::AguardandoSessao
-                } else {
-                    Estado::Conectado
-                };
-                let mut respostas = Vec::new();
-                if self.cfg.isca_iq {
-                    respostas.push(
-                        "<iq xmlns='jabber:client' type='result' id='isca-0'>\
-                         <bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'>\
-                         <jid>lab@lumen.pink/isca</jid></bind></iq>"
-                            .to_owned(),
-                    );
-                }
-                respostas.push(format!(
-                    "<iq xmlns='jabber:client' type='result' id='{id}'>\
+        if self.estado == Estado::AguardandoBindOuRetomada
+            && let Some(bind) = el.get_child("bind", "urn:ietf:params:xml:ns:xmpp-bind")
+        {
+            let recurso = bind
+                .get_child("resource", "urn:ietf:params:xml:ns:xmpp-bind")
+                .map(|r| r.text())
+                .filter(|r| !r.is_empty())
+                .unwrap_or_else(|| self.cfg.recurso_servidor.clone());
+            self.estado = if self.cfg.sessao_obrigatoria {
+                Estado::AguardandoSessao
+            } else {
+                Estado::Conectado
+            };
+            let mut respostas = Vec::new();
+            if self.cfg.isca_iq {
+                respostas.push(
+                    "<iq xmlns='jabber:client' type='result' id='isca-0'>\
                      <bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'>\
-                     <jid>lab@lumen.pink/{recurso}</jid></bind></iq>"
-                ));
-                return respostas;
+                     <jid>lab@lumen.pink/isca</jid></bind></iq>"
+                        .to_owned(),
+                );
             }
+            respostas.push(format!(
+                "<iq xmlns='jabber:client' type='result' id='{id}'>\
+                 <bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'>\
+                 <jid>lab@lumen.pink/{recurso}</jid></bind></iq>"
+            ));
+            return respostas;
         }
         if self.estado == Estado::AguardandoSessao
             && el.has_child("session", "urn:ietf:params:xml:ns:xmpp-session")
@@ -427,10 +425,7 @@ impl ServidorFalso {
             "response" => self.processar_resposta_scram(&el),
             "resume" => self.processar_retomada(&el),
             "enable" => self.processar_enable(&el),
-            "r" => vec![format!(
-                "<a xmlns='urn:xmpp:sm:3' h='{}'/>",
-                self.recebidas
-            )],
+            "r" => vec![format!("<a xmlns='urn:xmpp:sm:3' h='{}'/>", self.recebidas)],
             "iq" => self.processar_iq(&el),
             "message" | "presence" => {
                 if self.estado == Estado::Conectado && self.sm_ativo {
