@@ -346,9 +346,15 @@ impl ServidorFalso {
         }
         self.autenticado = true;
         self.estado = Estado::AguardandoOpen;
+        // Formato do servidor real (Prosody, prova viva do #314): o
+        // corpo do <success> é o base64 do frame SCRAM ("v=..."),
+        // como todo elemento SASL no XMPP (RFC 6120 §6) — não o
+        // frame cru como texto. O dublê mandava o frame cru e a
+        // suíte passava com o cliente sem decodificar: era o bug.
+        let frame = format!("v={}", Base64.encode(server_sig));
         vec![format!(
-            "<success xmlns='{NS_SASL}'>v={}</success>",
-            Base64.encode(server_sig)
+            "<success xmlns='{NS_SASL}'>{}</success>",
+            Base64.encode(frame.as_bytes())
         )]
     }
 

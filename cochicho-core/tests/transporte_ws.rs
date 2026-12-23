@@ -105,9 +105,13 @@ fn assinatura_do_servidor_errada_e_recusada() {
     let mut transporte = TransporteWebSocket::new(fabrica);
     let erro = executar(transporte.conectar(&config()))
         .expect_err("assinatura adulterada não pode virar sucesso");
+    // A recusa tem que ser pela assinatura errada depois de
+    // decodificar o frame — não pelo "no signature" que era o
+    // sintoma do cliente sem decodificar o <success> (prova viva
+    // do #314 contra o Prosody real).
     assert!(
-        matches!(erro, ErroTransporte::SaslRecusado(_)),
-        "esperava SaslRecusado, veio {erro:?}"
+        matches!(&erro, ErroTransporte::SaslRecusado(m) if m.contains("invalid signature in success response")),
+        "esperava SaslRecusado por assinatura inválida, veio {erro:?}"
     );
 }
 

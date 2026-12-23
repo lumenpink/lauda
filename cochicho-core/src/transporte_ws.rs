@@ -173,10 +173,20 @@ impl<F: FabricaCanal> TransporteWebSocket<F> {
                     self.enviar_elemento(&el_resposta).await?;
                 }
                 "success" => {
-                    // O dado do <success/> é o frame cru do SCRAM
-                    // ("v=<base64>"): quem parseia e confere a
-                    // assinatura é a crate, no success() dela.
-                    mecanismo.success(el.text().as_bytes()).map_err(|e| {
+                    // O corpo do <success/> é o base64 do frame
+                    // SCRAM ("v=<base64>"), como todo elemento SASL
+                    // no XMPP (RFC 6120 §6) — igual ao <challenge/>
+                    // acima. Quem parseia o frame e confere a
+                    // assinatura é a crate, no success() dela. (A
+                    // prova viva do #314 pegou este ramo sem a
+                    // decodificação: o Prosody autenticava e o
+                    // cliente recusava com "no signature in success
+                    // response", porque a crate recebia o base64
+                    // do frame em vez do frame.)
+                    let frame = Base64.decode(el.text()).map_err(|e| {
+                        ErroTransporte::SaslRecusado(format!("success fora de base64: {e}"))
+                    })?;
+                    mecanismo.success(&frame).map_err(|e| {
                         ErroTransporte::SaslRecusado(format!(
                             "assinatura do servidor inválida: {e}"
                         ))
