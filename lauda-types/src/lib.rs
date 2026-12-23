@@ -7,6 +7,7 @@ pub mod contact;
 pub mod mailbox;
 pub mod message;
 pub mod phone;
+pub mod rule_apply;
 pub mod sieve;
 
 pub use android_calendar_sync::{

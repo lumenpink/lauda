@@ -105,6 +105,80 @@ pub fn RulesView(
         editor_mode.set(EditorMode::Hacker);
     };
 
+    // Aplicação retroativa de regras (lauda#222)
+    let mut apply_mailbox = use_signal(|| "INBOX".to_string());
+    let mut apply_preview = use_signal(|| None::<lauda_types::rule_apply::RuleApplyPreview>);
+    let mut apply_job = use_signal(|| None::<lauda_types::rule_apply::RuleApplyJobView>);
+    let mut apply_busy = use_signal(|| false);
+
+    let handle_preview = move |_| {
+        let sess = session.read().clone();
+        if let Some(token) = sess.token.clone() {
+            let mailbox = apply_mailbox.read().clone();
+            apply_busy.set(true);
+            spawn(async move {
+                let client = HttpApiClient::new(sess.server_url);
+                match client.preview_rule_apply(&token, &mailbox).await {
+                    Ok(preview) => {
+                        apply_preview.set(Some(preview));
+                        apply_job.set(None);
+                    }
+                    Err(e) => {
+                        status_msg.set(Some((format!("Erro na prévia: {}", e), true)));
+                    }
+                }
+                apply_busy.set(false);
+            });
+        }
+    };
+
+    let handle_apply = move |_| {
+        let sess = session.read().clone();
+        if let Some(token) = sess.token.clone() {
+            let mailbox = apply_mailbox.read().clone();
+            apply_busy.set(true);
+            spawn(async move {
+                let client = HttpApiClient::new(sess.server_url);
+                match client.start_rule_apply(&token, &mailbox).await {
+                    Ok(started) => loop {
+                        match client.get_rule_apply_status(&token, &started.job_id).await {
+                            Ok(view) => {
+                                let done = view.status
+                                    != lauda_types::rule_apply::RuleApplyStatus::Running;
+                                apply_job.set(Some(view));
+                                if done {
+                                    break;
+                                }
+                            }
+                            Err(e) => {
+                                status_msg.set(Some((
+                                    format!("Erro ao acompanhar a aplicação: {}", e),
+                                    true,
+                                )));
+                                break;
+                            }
+                        }
+                        crate::domain::time::async_sleep(std::time::Duration::from_secs(1)).await;
+                    },
+                    Err(e) => {
+                        status_msg.set(Some((format!("Erro ao aplicar as regras: {}", e), true)));
+                    }
+                }
+                apply_busy.set(false);
+            });
+        }
+    };
+
+    let handle_cancel_apply = move |_| {
+        let sess = session.read().clone();
+        if let (Some(token), Some(view)) = (sess.token.clone(), apply_job.read().clone()) {
+            spawn(async move {
+                let client = HttpApiClient::new(sess.server_url);
+                let _ = client.cancel_rule_apply(&token, &view.job_id).await;
+            });
+        }
+    };
+
     let add_new_rule = move |_| {
         let mut curr = rules.read().clone();
         let new_id = format!("rule_{}", curr.len() + 1);
@@ -352,6 +426,115 @@ pub fn RulesView(
                         style: "width: 100%; min-height: 400px; font-family: monospace; font-size: 0.9rem; padding: 0.8rem; border: 1px solid #0a0a0a; background: #0a0a0a; color: #39ff14; box-sizing: border-box; resize: vertical;",
                         value: "{raw_script.read()}",
                         oninput: move |e| raw_script.set(e.value())
+                    }
+                }
+            }
+
+            // Aplicação retroativa das regras (lauda#222)
+            div {
+                style: "border: 2px solid #0a0a0a; background: #fff; padding: 1rem; box-shadow: 4px 4px 0 #0a0a0a; display: flex; flex-direction: column; gap: 0.8rem;",
+                span {
+                    style: "font-weight: bold; font-size: 0.95rem; color: #0a0a0a;",
+                    "APLICAR ÀS MENSAGENS EXISTENTES"
+                }
+                p {
+                    style: "font-size: 0.8rem; color: #555; margin: 0;",
+                    "Na entrega, as regras valem só pra e-mails novos. Aqui elas rodam sobre o que já está na caixa: peça a prévia, confira as contagens e só então confirme. Descartes vão pra Lixeira, nunca somem."
+                }
+                div {
+                    style: "display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;",
+                    input {
+                        style: "border: 1px solid #0a0a0a; padding: 0.4rem 0.6rem; font-size: 0.85rem;",
+                        value: "{apply_mailbox.read()}",
+                        oninput: move |e| apply_mailbox.set(e.value()),
+                    }
+                    button {
+                        style: "background: #0a0a0a; color: #fff; border: 2px solid #0a0a0a; padding: 0.4rem 0.8rem; font-weight: bold; cursor: pointer; box-shadow: 2px 2px 0 #dc143c;",
+                        onclick: handle_preview,
+                        if *apply_busy.read() { "PROCESSANDO..." } else { "PRÉVIA" }
+                    }
+                    if apply_preview.read().is_some() {
+                        button {
+                            style: "background: #2e7d32; color: #fff; border: 2px solid #0a0a0a; padding: 0.4rem 0.8rem; font-weight: bold; cursor: pointer; box-shadow: 2px 2px 0 #0a0a0a;",
+                            onclick: handle_apply,
+                            "APLICAR"
+                        }
+                    }
+                }
+
+                if let Some(ref preview) = *apply_preview.read() {
+                    div {
+                        style: "border: 1px solid #0a0a0a; background: #fdfaf6; padding: 0.8rem; display: flex; flex-direction: column; gap: 0.4rem;",
+                        span {
+                            style: "font-weight: bold; font-size: 0.85rem;",
+                            "PRÉVIA — {preview.mailbox}: {preview.total_varridas} mensagens varridas, {preview.sem_regra} sem regra"
+                        }
+                        for entry in &preview.regras {
+                            div {
+                                style: "font-size: 0.85rem; color: #0a0a0a;",
+                                span { style: "font-weight: bold;", "{entry.rule_name}" }
+                                if let Some(dest) = &entry.destino {
+                                    ": {entry.movimentacoes} pra {dest}"
+                                }
+                                if entry.ja_no_destino > 0 {
+                                    " · {entry.ja_no_destino} já no destino"
+                                }
+                                if entry.marcacoes_leitura > 0 {
+                                    " · {entry.marcacoes_leitura} marcações de leitura"
+                                }
+                            }
+                            if entry.descartes > 0 {
+                                div {
+                                    style: "font-size: 0.85rem; color: #b71c1c; font-weight: bold;",
+                                    "🗑 {entry.rule_name}: {entry.descartes} descartes (vão pra Lixeira)"
+                                }
+                            }
+                        }
+                        for na in &preview.nao_aplicaveis {
+                            div {
+                                style: "font-size: 0.85rem; color: #b71c1c;",
+                                "⚠ {na.rule_name} — não aplicável retroativamente ({na.motivo})"
+                            }
+                        }
+                    }
+                }
+
+                if let Some(ref view) = *apply_job.read() {
+                    div {
+                        style: "border: 1px solid #0a0a0a; background: #fdfaf6; padding: 0.8rem; display: flex; flex-direction: column; gap: 0.4rem;",
+                        div {
+                            style: "display: flex; justify-content: space-between; align-items: center;",
+                            span {
+                                style: "font-weight: bold; font-size: 0.85rem;",
+                                "APLICAÇÃO — {view.report.processadas}/{view.report.total_varridas} mensagens"
+                            }
+                            if view.status == lauda_types::rule_apply::RuleApplyStatus::Running {
+                                button {
+                                    style: "background: #dc143c; color: #fff; border: 2px solid #0a0a0a; padding: 0.3rem 0.7rem; font-size: 0.8rem; font-weight: bold; cursor: pointer;",
+                                    onclick: handle_cancel_apply,
+                                    "CANCELAR"
+                                }
+                            }
+                        }
+                        if view.report.interrompido {
+                            div {
+                                style: "font-size: 0.85rem; color: #b71c1c; font-weight: bold;",
+                                "Interrompida: relatório parcial, parou em {view.report.processadas}."
+                            }
+                        }
+                        for r in &view.report.regras {
+                            div {
+                                style: "font-size: 0.85rem; color: #0a0a0a;",
+                                span { style: "font-weight: bold;", "{r.rule_name}" }
+                                ": {r.movidas} movidas · {r.marcadas_lidas} marcadas como lidas · {r.descartadas} descartadas · {r.ja_no_destino} já no destino"
+                            }
+                        }
+                        for f in &view.report.falhas {
+                            div {
+                                style: "font-size: 0.85rem; color: #b71c1c;",
+                                "Falha na mensagem {f.uid}: {f.erro}"
+                            }
+                        }
                     }
                 }
             }
