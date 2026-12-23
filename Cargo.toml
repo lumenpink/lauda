@@ -4,6 +4,7 @@ members = [
     "lauda-index",
     "lauda-server",
     "lauda-client",
+    "cochicho-core",
 ]
 resolver = "2"
 
