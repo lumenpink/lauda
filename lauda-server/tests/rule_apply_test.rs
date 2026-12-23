@@ -660,10 +660,7 @@ async fn aplicacao_marca_lida_no_backend() {
 
     let registry = RuleApplyRegistry::new();
     let dyn_backend: Arc<dyn MailBackend> = backend.clone();
-    let job_id = registry
-        .start(dyn_backend, "lumen", "INBOX")
-        .await
-        .unwrap();
+    let job_id = registry.start(dyn_backend, "lumen", "INBOX").await.unwrap();
     let view = wait_job(&registry, &job_id).await;
     assert_eq!(view.status, RuleApplyStatus::Finished);
     assert_eq!(view.report.regras[0].marcadas_lidas, 1);
@@ -672,7 +669,10 @@ async fn aplicacao_marca_lida_no_backend() {
         .list_messages("lumen", "INBOX", None, None)
         .await
         .unwrap();
-    assert!(envelopes[0].is_read, "mensagem marcada como lida no backend");
+    assert!(
+        envelopes[0].is_read,
+        "mensagem marcada como lida no backend"
+    );
 }
 
 #[tokio::test]

@@ -121,11 +121,7 @@ fn matches_glob_ancorado_nas_duas_pontas() {
     // divergente no meio com o restante casando — os dois têm que falhar.
     let rules = vec![rule(
         "glob",
-        vec![cond(
-            ConditionField::Subject,
-            MatchType::Matches,
-            "fatura",
-        )],
+        vec![cond(ConditionField::Subject, MatchType::Matches, "fatura")],
         vec![SieveAction::FileInto("Financeiro".to_string())],
     )];
     let msgs = vec![
