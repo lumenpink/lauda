@@ -155,6 +155,54 @@ fn scram_sha1_quando_e_o_unico_oferecido() {
 }
 
 #[test]
+fn prosody_real_anuncia_plus_e_exige_gs2_n_no_scram_sha1() {
+    // A lista de mecanismos do Prosody dela, como anunciada na
+    // prova viva do #314: PLUS primeiro, sem SCRAM-SHA-256. O
+    // núcleo escolhe o SCRAM-SHA-1 da lista e, como a costura de
+    // canal não expõe channel binding, o gs2 do client-first tem
+    // que declarar "n" (não suporta) — com "y" o Prosody recusa
+    // malformed-request antes de olhar a credencial (RFC 5802 §6).
+    let cfg_srv = ConfigServidorFalso {
+        mecanismos: vec![
+            "SCRAM-SHA-1-PLUS".to_owned(),
+            "PLAIN".to_owned(),
+            "OAUTHBEARER".to_owned(),
+            "SCRAM-SHA-1".to_owned(),
+        ],
+        ..ConfigServidorFalso::default()
+    };
+    let (fabrica, servidor) = cenario(cfg_srv);
+    let mut transporte = TransporteWebSocket::new(fabrica);
+    let jid = executar(transporte.conectar(&config()))
+        .expect("contra a lista do Prosody real, o SCRAM-SHA-1 deve conectar");
+    assert_eq!(jid.to_string(), "lab@lumen.pink/cochicho-teste");
+    let srv = servidor.borrow();
+    let auth = srv
+        .registro
+        .iter()
+        .find(|m| m.contains("<auth"))
+        .expect("o <auth> foi ao fio");
+    assert!(
+        auth.contains("mechanism='SCRAM-SHA-1'"),
+        "o mecanismo escolhido devia ser o SCRAM-SHA-1 da lista: {auth}"
+    );
+    let b64 = auth
+        .split('>')
+        .nth(1)
+        .and_then(|r| r.split('<').next())
+        .expect("auth tem corpo base64");
+    let client_first = String::from_utf8(
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64)
+            .expect("client-first em base64"),
+    )
+    .expect("client-first em UTF-8");
+    assert!(
+        client_first.starts_with("n,,n=lab,r="),
+        "gs2 devia ser 'n,,n=lab,r=...', veio: {client_first}"
+    );
+}
+
+#[test]
 fn sessao_obrigatoria_nas_features_e_estabelecida() {
     let cfg_srv = ConfigServidorFalso {
         sessao_obrigatoria: true,

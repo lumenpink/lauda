@@ -15,8 +15,8 @@ use minidom::Element;
 use rxml::xml_ncname;
 use sasl::client::Mechanism;
 use sasl::client::mechanisms::Scram;
-use sasl::common::Credentials;
 use sasl::common::scram::{ScramProvider, Sha1, Sha256};
+use sasl::common::{ChannelBinding, Credentials};
 
 use crate::canal::{CanalMensagens, FabricaCanal};
 use crate::porta::{ConfigConexao, ErroTransporte, EventoFio, NonzaSm, TransporteXmpp};
@@ -135,9 +135,19 @@ impl<F: FabricaCanal> TransporteWebSocket<F> {
             .ok_or_else(|| {
                 ErroTransporte::SaslRecusado("jid sem usuário pra autenticar".to_owned())
             })?;
+        // Channel binding declarado como None de propósito: a
+        // costura de canal não expõe o vínculo TLS, então este
+        // cliente NÃO suporta channel binding e o gs2 do
+        // client-first tem que dizer "n". O default da crate
+        // (`Unsupported`) gera o gs2 "y" ("suporto, mas acho que o
+        // servidor não") — e servidor que anuncia -PLUS é obrigado
+        // a recusar o "y" com malformed-request (RFC 5802 §6,
+        // proteção contra downgrade; é a recusa que a prova viva
+        // do #314 tomou do Prosody real).
         let credenciais = Credentials::default()
             .with_username(usuario)
-            .with_password(cfg.senha.clone());
+            .with_password(cfg.senha.clone())
+            .with_channel_binding(ChannelBinding::None);
         let mut mecanismo = Scram::<S>::from_credentials(credenciais)
             .map_err(|e| ErroTransporte::SaslRecusado(e.to_string()))?;
         let auth = Element::builder("auth", NS_SASL)

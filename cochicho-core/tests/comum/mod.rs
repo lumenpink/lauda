@@ -270,6 +270,20 @@ impl ServidorFalso {
         let alg = self.alg.expect("algoritmo definido");
         let bruto = Base64.decode(el.text()).unwrap_or_default();
         let client_first = String::from_utf8_lossy(&bruto).into_owned();
+        // Fidelidade ao Prosody (util/sasl/scram.lua): se o servidor
+        // suporta channel binding (anuncia algum mecanismo -PLUS) e o
+        // gs2 do client-first vem com a flag "y" ("suporto channel
+        // binding, mas acho que o servidor não"), a autenticação
+        // DEVE falhar com malformed-request — RFC 5802 §6, proteção
+        // contra downgrade. O dublê frouxo aceitava o "y" e a suíte
+        // passava onde o Prosody real recusa (prova viva do #314).
+        let suporta_cb = self.cfg.mecanismos.iter().any(|m| m.ends_with("-PLUS"));
+        if suporta_cb && client_first.starts_with("y,,") {
+            self.estado = Estado::AguardandoAuth;
+            return vec![format!(
+                "<failure xmlns='{NS_SASL}'><malformed-request/></failure>"
+            )];
+        }
         // O cabeçalho gs2 ("n,,") vai até a segunda vírgula; o resto é
         // o client-first-bare, que entra na AuthMessage.
         let segunda_virgula = client_first
