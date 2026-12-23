@@ -1,8 +1,8 @@
 {
-  "version": "0.6.0-dev.389+20261222.0cc6190",
+  "version": "0.6.0-dev.399+20261223.a54269f",
   "min_compatible_version": "0.1.0",
   "apk_url": "https://bucket.2lp.in/pratilera/lauda.apk",
   "package_id": "in.twolp.lauda",
-  "release_notes": "Build do Lauda Smolclient (0.6.0-dev.389+20261222.0cc6190).",
-  "published_at": "2026-12-23T01:42:10Z"
+  "release_notes": "Build do Lauda Smolclient (0.6.0-dev.399+20261223.a54269f).",
+  "published_at": "2026-12-23T15:55:24Z"
 }
