@@ -211,6 +211,7 @@ struct GatedBackend {
     inner: Arc<dyn MailBackend>,
     permits: Arc<Semaphore>,
     moves_started: Arc<AtomicUsize>,
+    script_gate: Option<Arc<Semaphore>>,
 }
 
 #[async_trait]
@@ -298,6 +299,9 @@ impl MailBackend for GatedBackend {
         self.inner.search_messages(u, m, q).await
     }
     async fn get_sieve_script(&self, u: &str) -> Result<String, BackendError> {
+        if let Some(gate) = &self.script_gate {
+            let _permit = gate.acquire().await.unwrap();
+        }
         self.inner.get_sieve_script(u).await
     }
     async fn put_sieve_script(&self, u: &str, s: &str) -> Result<(), BackendError> {
@@ -326,6 +330,7 @@ async fn interrupcao_no_meio_deixa_estado_consistente_e_relatorio_parcial() {
         inner: inner.clone(),
         permits: permits.clone(),
         moves_started: moves_started.clone(),
+        script_gate: None,
     });
 
     let registry = RuleApplyRegistry::new();
@@ -345,6 +350,7 @@ async fn interrupcao_no_meio_deixa_estado_consistente_e_relatorio_parcial() {
         inner: inner.clone(),
         permits: permits.clone(),
         moves_started: moves_started.clone(),
+        script_gate: None,
     });
     let segundo = registry.start(gated2, "lumen", "INBOX").await;
     assert!(
@@ -562,4 +568,242 @@ async fn api_previa_aplicacao_e_status() {
     // Job de outra usuária não aparece (404)
     let (status, _) = call(&app, "GET", "/rules/apply/job-inexistente", &jwt, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+// ---------- Lacunas apontadas pela mutação da ph7 ----------
+
+const SCRIPT_LEITURA: &str = r##"require ["fileinto", "imap4flags"];
+
+# rule:[Leitura do chefe]
+if header :contains "from" "chefe@example.com" {
+    setflag "\\Seen";
+}
+"##;
+
+fn memoria_com_mensagens(n: u32) -> Arc<InMemoryMailBackend> {
+    let backend = Arc::new(InMemoryMailBackend::new());
+    backend.add_user("lumen", "senha-ficticia-de-teste");
+    backend.add_mailbox(
+        "lumen",
+        MailboxInfo {
+            name: "INBOX".to_string(),
+            total_messages: 0,
+            unread_messages: 0,
+        },
+    );
+    for uid in 1..=n {
+        backend.add_message(
+            "lumen",
+            "INBOX",
+            Message {
+                envelope: MessageEnvelope {
+                    uid,
+                    subject: format!("Msg {uid}"),
+                    sender: "outra@example.com".to_string(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+    }
+    backend
+}
+
+#[tokio::test]
+async fn previa_atravessa_as_paginas_da_listagem() {
+    // PAGE_SIZE é 500: 501 mensagens exigem a segunda página — mata os
+    // mutantes da condição e do passo da coleta paginada.
+    let backend = memoria_com_mensagens(501);
+    backend
+        .put_sieve_script("lumen", SCRIPT_PROJETOS)
+        .await
+        .unwrap();
+
+    let preview = preview_rule_apply(backend.as_ref(), "lumen", "INBOX")
+        .await
+        .unwrap();
+    assert_eq!(preview.total_varridas, 501);
+    assert_eq!(preview.sem_regra, 501);
+}
+
+#[tokio::test]
+async fn aplicacao_marca_lida_no_backend() {
+    // O relatório conta marcadas mesmo sem mover; o efeito tem que
+    // aparecer no backend (mutante: trocar !is_read por is_read).
+    let backend = Arc::new(InMemoryMailBackend::new());
+    backend.add_user("lumen", "senha-ficticia-de-teste");
+    backend.add_mailbox(
+        "lumen",
+        MailboxInfo {
+            name: "INBOX".to_string(),
+            total_messages: 0,
+            unread_messages: 0,
+        },
+    );
+    backend.add_message(
+        "lumen",
+        "INBOX",
+        Message {
+            envelope: MessageEnvelope {
+                uid: 1,
+                subject: "Msg 1".to_string(),
+                sender: "chefe@example.com".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    backend
+        .put_sieve_script("lumen", SCRIPT_LEITURA)
+        .await
+        .unwrap();
+
+    let registry = RuleApplyRegistry::new();
+    let dyn_backend: Arc<dyn MailBackend> = backend.clone();
+    let job_id = registry
+        .start(dyn_backend, "lumen", "INBOX")
+        .await
+        .unwrap();
+    let view = wait_job(&registry, &job_id).await;
+    assert_eq!(view.status, RuleApplyStatus::Finished);
+    assert_eq!(view.report.regras[0].marcadas_lidas, 1);
+
+    let envelopes = backend
+        .list_messages("lumen", "INBOX", None, None)
+        .await
+        .unwrap();
+    assert!(envelopes[0].is_read, "mensagem marcada como lida no backend");
+}
+
+#[tokio::test]
+async fn jobs_de_outra_caixa_ou_usuaria_nao_conflitam() {
+    let tmp = tempfile::tempdir().unwrap();
+    let inner: Arc<dyn MailBackend> = Arc::new(maildir_backend(&tmp));
+    let msgs: Vec<(u32, &str, &str)> = (1..=10)
+        .map(|i| (i, "chefe@example.com", "Relatório"))
+        .collect();
+    seed_box(tmp.path(), "", &msgs);
+    inner
+        .put_sieve_script("lumen", SCRIPT_PROJETOS)
+        .await
+        .unwrap();
+
+    let permits = Arc::new(Semaphore::new(0));
+    let moves_started = Arc::new(AtomicUsize::new(0));
+    let gated = Arc::new(GatedBackend {
+        inner: inner.clone(),
+        permits: permits.clone(),
+        moves_started: moves_started.clone(),
+        script_gate: None,
+    });
+
+    let registry = RuleApplyRegistry::new();
+    let job_id = registry
+        .start(gated.clone(), "lumen", "INBOX")
+        .await
+        .unwrap();
+    for _ in 0..500 {
+        if moves_started.load(Ordering::SeqCst) >= 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(moves_started.load(Ordering::SeqCst), 4);
+
+    // A visão inicial do job já carrega a caixa do relatório
+    let inicial = registry.get("lumen", &job_id).expect("job existe");
+    assert_eq!(inicial.report.mailbox, "INBOX");
+
+    // Outra caixa da mesma usuária e a mesma caixa de outra usuária
+    // não são o mesmo job: os dois inícios passam
+    let outra_caixa = registry.start(gated.clone(), "lumen", "Projetos").await;
+    assert!(outra_caixa.is_ok(), "caixa diferente não conflita");
+    let outra_usuaria = registry.start(gated.clone(), "outra", "INBOX").await;
+    assert!(outra_usuaria.is_ok(), "usuária diferente não conflita");
+
+    assert!(registry.cancel("lumen", &job_id));
+    permits.add_permits(10);
+    let view = wait_job(&registry, &job_id).await;
+    assert_eq!(view.status, RuleApplyStatus::Cancelled);
+}
+
+#[tokio::test]
+async fn cancelamento_de_outra_usuaria_e_recusado() {
+    let tmp = tempfile::tempdir().unwrap();
+    let inner: Arc<dyn MailBackend> = Arc::new(maildir_backend(&tmp));
+    let msgs: Vec<(u32, &str, &str)> = (1..=10)
+        .map(|i| (i, "chefe@example.com", "Relatório"))
+        .collect();
+    seed_box(tmp.path(), "", &msgs);
+    inner
+        .put_sieve_script("lumen", SCRIPT_PROJETOS)
+        .await
+        .unwrap();
+
+    let permits = Arc::new(Semaphore::new(0));
+    let moves_started = Arc::new(AtomicUsize::new(0));
+    let gated = Arc::new(GatedBackend {
+        inner: inner.clone(),
+        permits: permits.clone(),
+        moves_started: moves_started.clone(),
+        script_gate: None,
+    });
+
+    let registry = RuleApplyRegistry::new();
+    let job_id = registry.start(gated, "lumen", "INBOX").await.unwrap();
+    for _ in 0..500 {
+        if moves_started.load(Ordering::SeqCst) >= 4 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(moves_started.load(Ordering::SeqCst), 4);
+
+    // Cancelar job alheio: recusado e sem efeito
+    assert!(!registry.cancel("outra", &job_id));
+
+    permits.add_permits(10);
+    let view = wait_job(&registry, &job_id).await;
+    assert_eq!(view.status, RuleApplyStatus::Finished);
+    assert_eq!(view.report.processadas, 10);
+}
+
+#[tokio::test]
+async fn visao_inicial_do_job_carrega_a_caixa() {
+    // Com o script travado no portão, o job ainda não publicou o
+    // relatório da execução: a visão é a inicial, criada no start —
+    // e ela já carrega a caixa (mutante: apagar o campo mailbox).
+    let tmp = tempfile::tempdir().unwrap();
+    let inner: Arc<dyn MailBackend> = Arc::new(maildir_backend(&tmp));
+    let msgs: Vec<(u32, &str, &str)> = (1..=3)
+        .map(|i| (i, "chefe@example.com", "Relatório"))
+        .collect();
+    seed_box(tmp.path(), "", &msgs);
+    inner
+        .put_sieve_script("lumen", SCRIPT_PROJETOS)
+        .await
+        .unwrap();
+
+    let script_gate = Arc::new(Semaphore::new(0));
+    let permits = Arc::new(Semaphore::new(0));
+    let gated = Arc::new(GatedBackend {
+        inner: inner.clone(),
+        permits: permits.clone(),
+        moves_started: Arc::new(AtomicUsize::new(0)),
+        script_gate: Some(script_gate.clone()),
+    });
+
+    let registry = RuleApplyRegistry::new();
+    let job_id = registry.start(gated, "lumen", "INBOX").await.unwrap();
+
+    let inicial = registry.get("lumen", &job_id).expect("job existe");
+    assert_eq!(inicial.status, RuleApplyStatus::Running);
+    assert_eq!(inicial.report.mailbox, "INBOX");
+
+    // Libera o script e o portão das movimentações pra encerrar limpo
+    script_gate.add_permits(1);
+    permits.add_permits(10);
+    let view = wait_job(&registry, &job_id).await;
+    assert_eq!(view.status, RuleApplyStatus::Finished);
+    assert_eq!(view.report.processadas, 3);
 }

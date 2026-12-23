@@ -115,6 +115,67 @@ fn is_e_matches_com_glob() {
 }
 
 #[test]
+fn matches_glob_ancorado_nas_duas_pontas() {
+    // Mutantes sobreviventes da ph7 em glob_match_at (braço do caractere
+    // literal): padrão maior que o valor com prefixo igual, e caractere
+    // divergente no meio com o restante casando — os dois têm que falhar.
+    let rules = vec![rule(
+        "glob",
+        vec![cond(
+            ConditionField::Subject,
+            MatchType::Matches,
+            "fatura",
+        )],
+        vec![SieveAction::FileInto("Financeiro".to_string())],
+    )];
+    let msgs = vec![
+        msg(1, "a@x.in", "fatura", None),  // exato: casa
+        msg(2, "a@x.in", "fatur", None),   // padrão maior que o valor: não casa
+        msg(3, "a@x.in", "fature", None),  // último caractere diverge: não casa
+        msg(4, "a@x.in", "faturas", None), // valor maior que o padrão: não casa
+    ];
+
+    let ev = evaluate_rules(&rules, "INBOX", &msgs);
+    assert_eq!(ev.preview.regras[0].movimentacoes, 1);
+    assert_eq!(ev.preview.sem_regra, 3);
+}
+
+#[test]
+fn matches_glob_interrogacao_casa_um_caractere() {
+    // Mutantes sobreviventes da ph7 em glob_match_at (braço do '?'):
+    // o '?' casa exatamente um caractere — nem zero, nem o resto todo.
+    let rules = vec![
+        rule(
+            "um_char",
+            vec![cond(
+                ConditionField::Subject,
+                MatchType::Matches,
+                "relatóri?",
+            )],
+            vec![SieveAction::FileInto("Docs".to_string())],
+        ),
+        rule(
+            "sobra_depois",
+            vec![cond(
+                ConditionField::Subject,
+                MatchType::Matches,
+                "relatóri?x",
+            )],
+            vec![SieveAction::FileInto("Outros".to_string())],
+        ),
+    ];
+    let msgs = vec![
+        msg(1, "a@x.in", "relatório", None), // '?' casa o 'o': vai pra Docs
+        msg(2, "a@x.in", "relatóri", None),  // '?' sem caractere: nenhuma
+    ];
+
+    let ev = evaluate_rules(&rules, "INBOX", &msgs);
+    assert_eq!(ev.preview.regras[0].movimentacoes, 1);
+    assert_eq!(ev.preview.regras[1].movimentacoes, 0);
+    assert_eq!(ev.preview.sem_regra, 1);
+}
+
+#[test]
 fn anyof_e_allof_respeitam_match_all() {
     let conds = vec![
         cond(ConditionField::From, MatchType::Contains, "example.com"),
