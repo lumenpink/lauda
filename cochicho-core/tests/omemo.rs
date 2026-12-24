@@ -313,6 +313,19 @@ fn restart_mecanico_bundle_identico_e_sessao_viva() {
         .definir_confianca(&jid(BOB), 22222, Confianca::Recusado)
         .unwrap();
 
+    // Uma terceira conta com quem a Alice NÃO tem sessão: só a
+    // devicelist anunciada e o bundle em cache. É o caso que
+    // distingue a carga da devicelist e do cache de bundles da
+    // união com as sessões (a mutação da ph7 mostrou que, com
+    // sessão existente, a união escondia uma carga vazia).
+    let (mut carol, _sc) = novo_device(CAROL, 33333);
+    alice
+        .registrar_devicelist(&jid(CAROL), &lista(&[33333]))
+        .unwrap();
+    alice
+        .registrar_bundle(&jid(CAROL), 33333, &carol.bundle_proprio().unwrap())
+        .unwrap();
+
     let id_antes = alice.device_id();
     let fp_antes = alice.fingerprint_proprio();
     let bundle_antes = alice.bundle_proprio().unwrap();
@@ -357,6 +370,25 @@ fn restart_mecanico_bundle_identico_e_sessao_viva() {
         .cifrar(&jid(BOB), "resposta apos restart", "r3")
         .unwrap();
     assert_eq!(bob.decifrar(&jid(ALICE), &s3).unwrap(), "resposta apos restart");
+
+    // A devicelist da Carol — sem sessão que a sustente — voltou
+    // da persistência, exata.
+    assert_eq!(
+        alice2.dispositivos_conhecidos(&jid(CAROL)),
+        vec![33333],
+        "a devicelist persistida sobrevive ao restart sem sessão por trás"
+    );
+    // E o bundle dela continuava em cache: a primeira cifra pra
+    // Carol depois do restart nasce do bundle (kex novo), sem
+    // ninguém re-registrar nada.
+    let (s4, _) = alice2
+        .cifrar(&jid(CAROL), "oi depois do restart", "r4")
+        .unwrap();
+    assert!(tem_kex(&s4), "sem sessão prévia, a cifra usa o bundle em cache");
+    assert_eq!(
+        carol.decifrar(&jid(ALICE), &s4).unwrap(),
+        "oi depois do restart"
+    );
 }
 
 #[test]
@@ -475,6 +507,13 @@ fn confianca_e_fingerprint_de_contato() {
         alice.confianca(&jid(BOB), 22222),
         Some(Confianca::Recusado)
     );
+
+    // A consulta é pelo par (jid, device): mesmo jid com outro
+    // device, ou outro jid com o mesmo device, não acham a
+    // entrada (a mutação da ph7 trocou o && do par por || e
+    // ninguém via).
+    assert_eq!(alice.confianca(&jid(BOB), 99999), None);
+    assert_eq!(alice.confianca(&jid(CAROL), 22222), None);
 }
 
 #[test]
@@ -487,6 +526,12 @@ fn formas_pep() {
     let no_publicar = publish
         .get_child("publish", pep::NS_PUBSUB)
         .expect("publish presente");
+    // O nome do nó é conferido como literal, não contra a
+    // própria função que o produz (mutação da ph7 pegou isso).
+    assert_eq!(
+        pep::no_devicelist(),
+        "eu.siacs.conversations.axolotl.devicelist"
+    );
     assert_eq!(no_publicar.attr("node"), Some(pep::no_devicelist().as_str()));
     let item = no_publicar
         .get_child("item", pep::NS_PUBSUB)
@@ -519,6 +564,10 @@ fn formas_pep() {
     let pub_b = publish_bundle
         .get_child("publish", pep::NS_PUBSUB)
         .expect("publish presente");
+    assert_eq!(
+        pep::no_bundle(22222),
+        "eu.siacs.conversations.axolotl.bundles:22222"
+    );
     assert_eq!(pub_b.attr("node"), Some(pep::no_bundle(22222).as_str()));
     assert!(
         pub_b
@@ -583,4 +632,54 @@ fn formas_pep() {
     );
     let iq_ok = elemento("<iq xmlns='jabber:client' type='result'/>");
     assert_eq!(pep::erro_de_publicacao(&iq_ok), None);
+}
+
+/// O contrato do `StoreMemoria` direto na trait da dziber: a
+/// mutação da ph7 mostrou que as cargas de devicelists e do
+/// cache de bundles passavam sem ninguém conferir o conteúdo
+/// (a união com as sessões escondia), e que a guarda de chave
+/// da conta não tinha caso de chave errada.
+#[test]
+fn store_memoria_contrato_da_trait() {
+    use dziber_omemo::OmemoStore;
+    use std::collections::HashMap;
+
+    // Conta: store vazio não tem conta; chave errada não a
+    // devolve; a chave certa, sim.
+    let vazio = StoreMemoria::novo();
+    let chave_vazio = vazio.load_or_generate_pickle_key();
+    assert!(vazio.load_account(&chave_vazio).unwrap().is_none());
+    let (_device, store) = novo_device(ALICE, 11111);
+    let chave = store.load_or_generate_pickle_key();
+    assert!(store.load_account(&chave).unwrap().is_some());
+    assert!(
+        store.load_account(&[7u8; 32]).unwrap().is_none(),
+        "com a chave errada a conta não sai do store"
+    );
+
+    // Devicelists: ida e volta exatas.
+    let store = StoreMemoria::novo();
+    let mut listas: HashMap<String, Vec<u32>> = HashMap::new();
+    listas.insert(BOB.to_string(), vec![22222, 22223]);
+    listas.insert(CAROL.to_string(), vec![33333]);
+    store.save_device_lists(&listas).unwrap();
+    assert_eq!(store.load_device_lists().unwrap(), listas);
+
+    // Cache de bundles: ida e volta com o conteúdo conferido.
+    let mut por_device: HashMap<u32, dziber_omemo::CachedBundle> = HashMap::new();
+    por_device.insert(
+        22222,
+        dziber_omemo::CachedBundle {
+            identity_key: [3u8; 32],
+        },
+    );
+    let mut cache: HashMap<String, HashMap<u32, dziber_omemo::CachedBundle>> = HashMap::new();
+    cache.insert(BOB.to_string(), por_device);
+    store.save_bundle_cache(&cache).unwrap();
+    let lido = store.load_bundle_cache().unwrap();
+    assert_eq!(lido.len(), 1);
+    assert_eq!(
+        lido[BOB][&22222].identity_key, [3u8; 32],
+        "o bundle em cache volta com a mesma chave de identidade"
+    );
 }
