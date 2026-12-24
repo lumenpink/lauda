@@ -152,7 +152,11 @@ As formas de fio que o Prosody dela aceitou ao vivo (lauda#228,
   2026-12-24, abaixo);
 - `extrair_payload(&Element, node)` — da resposta de items, o
   elemento payload (list/bundle) do item presente no nó,
-  qualquer que seja o id dele;
+  qualquer que seja o id dele; com mais de um item, vale o mais
+  recente (o último na ordem de publicação do resultado). A
+  auditoria do servidor (tulipa-infra#440) confirmou o formato
+  real: a devicelist da conta principal vive num item de id
+  UUID, sem item `current` nenhum;
 - `erro_de_publicacao(&Element)` — classifica o IQ de erro de um
   publish: `precondition-not-met` vira o fato nomeado
   `PrecondicaoFaltante` (a spec de desenho §5.3: criar o nó com as

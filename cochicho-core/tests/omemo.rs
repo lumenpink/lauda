@@ -718,11 +718,16 @@ fn formas_pep_conflito_republica_sem_opcoes() {
 ///   não se confundem.
 #[test]
 fn busca_items_aceita_o_item_presente_no_no() {
-    // Item presente com id que não é `current`: extrai.
+    // Item presente com id que não é `current`: extrai. O dublê
+    // usa o formato que a auditoria do servidor (tulipa-infra#440)
+    // achou na conta principal de verdade: um item só, de id
+    // UUID, declarando os devices vivos dela. A mesma função
+    // serve à leitura da lista de terceiros e da própria — o
+    // caminho é um só.
     let resposta_outro_id = elemento(&format!(
         "<iq xmlns='jabber:client' type='result'>\
            <pubsub xmlns='{pubsub}'><items node='{no}'>\
-             <item id='4f3c9a10-7b2d-4e55-9c01-aa55f00d1234'>\
+             <item id='f65187fd-e5cd-422e-bdc3-830fdfd709d0'>\
                <list xmlns='{axolotl}'><device id='1888458401'/><device id='915384781'/></list>\
              </item>\
            </items></pubsub></iq>",
@@ -734,6 +739,27 @@ fn busca_items_aceita_o_item_presente_no_no() {
         .expect("o item presente no nó é extraído, qualquer que seja o id");
     assert_eq!(payload.name(), "list");
     assert_eq!(payload.children().count(), 2);
+
+    // Mais de um item no nó: vale o mais recente (o último na
+    // ordem de publicação do resultado) — a lista velha não
+    // pode sombrear a nova.
+    let resposta_dois_itens = elemento(&format!(
+        "<iq xmlns='jabber:client' type='result'>\
+           <pubsub xmlns='{pubsub}'><items node='{no}'>\
+             <item id='f65187fd-e5cd-422e-bdc3-830fdfd709d0'>\
+               <list xmlns='{axolotl}'><device id='1367928533'/></list>\
+             </item>\
+             <item id='current'>\
+               <list xmlns='{axolotl}'><device id='1888458401'/><device id='915384781'/></list>\
+             </item>\
+           </items></pubsub></iq>",
+        pubsub = pep::NS_PUBSUB,
+        no = pep::no_devicelist(),
+        axolotl = pep::NS_AXOLOTL,
+    ));
+    let payload_recente = pep::extrair_payload(&resposta_dois_itens, &pep::no_devicelist())
+        .expect("com dois itens, o mais recente é extraído");
+    assert_eq!(payload_recente.children().count(), 2);
 
     // Nó vazio de verdade: `<items/>` sem item é `None` — vazio
     // é vazio, e se diz como vazio.

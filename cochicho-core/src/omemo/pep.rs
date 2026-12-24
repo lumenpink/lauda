@@ -86,12 +86,17 @@ pub fn pedir_items(no: &str) -> Element {
 
 /// Extrai o elemento payload (list/bundle) do item presente
 /// numa resposta de items do nó dado — **qualquer que seja o id
-/// do item**: os nós OMEMO guardam um item só, e nem todo
-/// cliente o publica como `current`. `None` se a resposta não
-/// traz o nó ou o nó veio sem item (nó vazio). Um IQ de **erro**
-/// não é entrada desta função: quem chama classifica o erro
-/// antes (`erro_de_publicacao`, ou o erro nomeado do transporte)
-/// — erro e vazio são fatos diferentes e nunca se confundem.
+/// do item**: os nós OMEMO guardam um item só por desenho, e
+/// nem todo cliente o publica como `current` (a auditoria do
+/// tulipa-infra#440 achou a devicelist da conta principal sob
+/// um id UUID, publicada pelos clientes dela). Se o nó trouxer
+/// mais de um item, vale o **mais recente** — o último na ordem
+/// de publicação em que o serviço devolve o resultado. `None`
+/// se a resposta não traz o nó ou o nó veio sem item (nó
+/// vazio). Um IQ de **erro** não é entrada desta função: quem
+/// chama classifica o erro antes (`erro_de_publicacao`, ou o
+/// erro nomeado do transporte) — erro e vazio são fatos
+/// diferentes e nunca se confundem.
 pub fn extrair_payload(resposta: &Element, no: &str) -> Option<Element> {
     let pubsub = if resposta.is("pubsub", NS_PUBSUB) {
         resposta.clone()
@@ -101,7 +106,10 @@ pub fn extrair_payload(resposta: &Element, no: &str) -> Option<Element> {
     let items = pubsub
         .children()
         .find(|c| c.is("items", NS_PUBSUB) && c.attr("node") == Some(no))?;
-    let item = items.children().find(|c| c.is("item", NS_PUBSUB))?;
+    let item = items
+        .children()
+        .filter(|c| c.is("item", NS_PUBSUB))
+        .last()?;
     item.children().next().cloned()
 }
 
