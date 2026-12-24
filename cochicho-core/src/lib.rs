@@ -9,9 +9,11 @@
 //! SCRAM e bind ([`transporte_ws`]).
 
 pub mod canal;
+pub mod omemo;
 pub mod porta;
 pub mod transporte_ws;
 
 pub use canal::{CanalMensagens, FabricaCanal};
+pub use omemo::{Confianca, DispositivoOmemo, ErroOmemo, Fingerprint, StoreMemoria};
 pub use porta::{ConfigConexao, ErroTransporte, EventoFio, NonzaSm, RetomadaSm, TransporteXmpp};
 pub use transporte_ws::TransporteWebSocket;

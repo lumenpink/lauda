@@ -8,8 +8,14 @@ license = "GPL-3.0"
 
 [dependencies]
 base64 = "0.22"
+dziber-omemo = "0.0.3"
 jid = "0.12"
 minidom = "0.19"
+# A dziber pinou o minidom 0.18 e o núcleo usa o 0.19: as duas
+# versões convivem e a conversão entre elas fica contida em
+# `omemo::fronteira` (spec de implementação do lauda#270, decisão 4).
+minidom18 = { package = "minidom", version = "0.18" }
+rand = "0.8"
 rxml = { version = "0.14", features = ["macros"] }
 sasl = "0.5"
 
