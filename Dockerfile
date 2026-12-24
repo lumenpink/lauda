@@ -26,6 +26,7 @@ COPY lauda-types ./lauda-types
 COPY lauda-index ./lauda-index
 COPY lauda-client ./lauda-client
 COPY lauda-server ./lauda-server
+COPY cochicho-core ./cochicho-core
 
 # Compilar o binário em modo release
 RUN cargo build --release --bin lauda-server
