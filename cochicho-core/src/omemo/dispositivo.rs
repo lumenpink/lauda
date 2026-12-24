@@ -5,9 +5,14 @@
 
 use std::fmt;
 
-use dziber_omemo::OmemoStore;
+use dziber_omemo::{
+    Bundle, OmemoManager, OmemoStore, TrustStatus, build_bundle_element_v0,
+    build_message_stanza, parse_bundle, parse_device_list, parse_encrypted_message,
+};
 use jid::BareJid;
 use minidom::Element;
+
+use super::fronteira;
 
 /// A chave de identidade de um device, como bytes e como o texto
 /// que os clientes mostram pra conferência manual: hex minúsculo
@@ -141,8 +146,8 @@ impl std::error::Error for ErroOmemo {}
 /// O device OMEMO local de uma conta, num store só (um device
 /// por origem, spec de desenho §9).
 pub struct DispositivoOmemo {
-    // A implementação entra na ph5; o esqueleto guarda a forma.
-    _privado: (),
+    mgr: OmemoManager,
+    nosso_jid: BareJid,
 }
 
 impl DispositivoOmemo {
@@ -150,32 +155,40 @@ impl DispositivoOmemo {
     /// ela existe (o device id é o da conta), ou gera uma nova
     /// com o id dado — ou um id compatível aleatório, sem id.
     pub fn abrir(
-        _jid: BareJid,
-        _device_id: Option<u32>,
-        _store: Box<dyn OmemoStore>,
+        jid: BareJid,
+        device_id: Option<u32>,
+        store: Box<dyn OmemoStore>,
     ) -> Result<Self, ErroOmemo> {
-        Err(ErroOmemo::Persistencia("stub da ph4".to_owned()))
+        let mut mgr = OmemoManager::load_or_generate(device_id.unwrap_or(0), store);
+        mgr.set_our_jid(&jid.to_string());
+        Ok(DispositivoOmemo {
+            mgr,
+            nosso_jid: jid,
+        })
     }
 
     /// O JID bare da conta deste device.
     pub fn nosso_jid(&self) -> &BareJid {
-        unreachable!("stub da ph4")
+        &self.nosso_jid
     }
 
     /// O id de device OMEMO deste aparelho.
     pub fn device_id(&self) -> u32 {
-        unreachable!("stub da ph4")
+        self.mgr.our_device_id()
     }
 
     /// O fingerprint da nossa própria chave de identidade.
     pub fn fingerprint_proprio(&self) -> Fingerprint {
-        unreachable!("stub da ph4")
+        Fingerprint::dos_bytes(self.mgr.account.inner.curve25519_key().to_bytes())
     }
 
     /// O bundle próprio como elemento `<bundle>` (minidom 0.19),
     /// pronto pra publicar via `pep::publicar_bundle`.
     pub fn bundle_proprio(&self) -> Result<Element, ErroOmemo> {
-        unreachable!("stub da ph4")
+        let bundle = self.mgr.self_bundle().ok_or_else(|| {
+            ErroOmemo::BundleProprioIndisponivel("conta sem prekeys pra montar o bundle".to_owned())
+        })?;
+        fronteira::para_nucleo(&build_bundle_element_v0(&bundle))
     }
 
     /// Registra a devicelist de uma conta a partir do payload
@@ -183,10 +196,17 @@ impl DispositivoOmemo {
     /// auditável, persiste, e devolve os ids conhecidos.
     pub fn registrar_devicelist(
         &mut self,
-        _jid: &BareJid,
-        _payload: &Element,
+        jid: &BareJid,
+        payload: &Element,
     ) -> Result<Vec<u32>, ErroOmemo> {
-        unreachable!("stub da ph4")
+        let el = fronteira::para_dziber(payload)?;
+        let lista = parse_device_list(&el).ok_or_else(|| {
+            ErroOmemo::FormatoInvalido("payload não é uma <list> do OMEMO v0".to_owned())
+        })?;
+        let ids: Vec<u32> = lista.devices.iter().map(|d| d.id).collect();
+        self.mgr.update_device_list(&jid.to_string(), ids.clone());
+        self.salvar()?;
+        Ok(ids)
     }
 
     /// Registra o bundle de um device de contato a partir do
@@ -194,24 +214,55 @@ impl DispositivoOmemo {
     /// não há uma. Persiste antes de devolver.
     pub fn registrar_bundle(
         &mut self,
-        _jid: &BareJid,
-        _device_id: u32,
-        _payload: &Element,
+        jid: &BareJid,
+        device_id: u32,
+        payload: &Element,
     ) -> Result<(), ErroOmemo> {
-        unreachable!("stub da ph4")
+        let el = fronteira::para_dziber(payload)?;
+        let mut bundle: Bundle = parse_bundle(&el).ok_or_else(|| {
+            ErroOmemo::FormatoInvalido("payload não é um <bundle> do OMEMO v0".to_owned())
+        })?;
+        // O parse zera o device id: quem nomeia o device é o nó
+        // PEP de onde o bundle veio.
+        bundle.device_id = device_id;
+        if !self
+            .mgr
+            .create_session_from_bundle(&jid.to_string(), device_id, &bundle)
+        {
+            return Err(ErroOmemo::SessaoNaoCriada(format!(
+                "{jid} device {device_id}"
+            )));
+        }
+        self.salvar()
     }
 
     /// Os devices conhecidos de uma conta (devicelist registrada
     /// e sessões), em ordem crescente.
-    pub fn dispositivos_conhecidos(&self, _jid: &BareJid) -> Vec<u32> {
-        unreachable!("stub da ph4")
+    pub fn dispositivos_conhecidos(&self, jid: &BareJid) -> Vec<u32> {
+        let chave = jid.to_string();
+        let mut ids: Vec<u32> = self
+            .mgr
+            .device_lists
+            .get(&chave)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(sessoes) = self.mgr.legacy_sessions.get(&chave) {
+            ids.extend(sessoes.keys().copied());
+        }
+        ids.retain(|d| *d != 0);
+        ids.sort_unstable();
+        ids.dedup();
+        ids
     }
 
     /// Dos devices conhecidos de uma conta, os que ainda não têm
     /// sessão — os bundles que a camada de sessão busca no PEP
     /// antes de cifrar (decisão 5).
-    pub fn dispositivos_sem_sessao(&self, _jid: &BareJid) -> Vec<u32> {
-        unreachable!("stub da ph4")
+    pub fn dispositivos_sem_sessao(&self, jid: &BareJid) -> Vec<u32> {
+        self.dispositivos_conhecidos(jid)
+            .into_iter()
+            .filter(|id| !self.tem_sessao(jid, *id))
+            .collect()
     }
 
     /// Cifra `texto` pra conta dada com fan-out multi-device e
@@ -220,40 +271,175 @@ impl DispositivoOmemo {
     /// persistido antes da stanza ser devolvida (decisão 3).
     pub fn cifrar(
         &mut self,
-        _para: &BareJid,
-        _texto: &str,
-        _id: &str,
+        para: &BareJid,
+        texto: &str,
+        id: &str,
     ) -> Result<(Element, Cobertura), ErroOmemo> {
-        unreachable!("stub da ph4")
+        let conhecidos = self.dispositivos_conhecidos(para);
+        if conhecidos.is_empty() {
+            return Err(ErroOmemo::SemDispositivos(para.clone()));
+        }
+        if !conhecidos.iter().any(|d| self.tem_sessao(para, *d)) {
+            let faltantes = conhecidos
+                .iter()
+                .map(|d| ParDispositivo {
+                    jid: para.clone(),
+                    device_id: *d,
+                })
+                .collect();
+            return Err(ErroOmemo::SemSessao(faltantes));
+        }
+        let enc = self.mgr.encrypt_message(&para.to_string(), texto).ok_or_else(|| {
+            ErroOmemo::CifragemRecusada("a dziber não produziu mensagem".to_owned())
+        })?;
+
+        // A cobertura se lê do header produzido: quem tem <key>
+        // recebeu; conhecido sem <key> ficou de fora.
+        let mut contato: Vec<u32> = Vec::new();
+        let mut proprios: Vec<u32> = Vec::new();
+        for grupo in &enc.header.keys {
+            for chave in &grupo.keys {
+                if grupo.jid == para.to_string() {
+                    contato.push(chave.rid);
+                } else if grupo.jid == self.nosso_jid.to_string() {
+                    proprios.push(chave.rid);
+                }
+            }
+        }
+        contato.sort_unstable();
+        contato.dedup();
+        proprios.sort_unstable();
+        proprios.dedup();
+        let mut sem_sessao: Vec<ParDispositivo> = Vec::new();
+        for d in &conhecidos {
+            if !contato.contains(d) {
+                sem_sessao.push(ParDispositivo {
+                    jid: para.clone(),
+                    device_id: *d,
+                });
+            }
+        }
+        let nosso_id = self.device_id();
+        for d in self.dispositivos_conhecidos(&self.nosso_jid.clone()) {
+            if d != nosso_id && !proprios.contains(&d) {
+                sem_sessao.push(ParDispositivo {
+                    jid: self.nosso_jid.clone(),
+                    device_id: d,
+                });
+            }
+        }
+
+        let stanza = fronteira::para_nucleo(&build_message_stanza(
+            &para.to_string(),
+            &enc,
+            id,
+            None,
+        ))?;
+        // Write-through (decisão 3): o ratchet avançou na cifra;
+        // a stanza só é devolvida com o estado persistido.
+        self.salvar()?;
+        Ok((
+            stanza,
+            Cobertura {
+                contato,
+                proprios,
+                sem_sessao,
+            },
+        ))
     }
 
     /// Decifra uma stanza `<message>` recebida da conta dada. O
     /// estado novo (prekey consumida, sessão nascida, ratchet) está
     /// persistido antes do texto ser devolvido (decisão 3).
     /// Recusas são nomeadas por estágio (decisão 6).
-    pub fn decifrar(&mut self, _de: &BareJid, _mensagem: &Element) -> Result<String, ErroOmemo> {
-        unreachable!("stub da ph4")
+    pub fn decifrar(&mut self, de: &BareJid, mensagem: &Element) -> Result<String, ErroOmemo> {
+        let el = fronteira::para_dziber(mensagem)?;
+        let enc = parse_encrypted_message(&el).ok_or_else(|| {
+            ErroOmemo::FormatoInvalido("stanza sem <encrypted> do OMEMO v0".to_owned())
+        })?;
+
+        // Classificação antes de delegar (decisão 6): o que a
+        // stanza e o estado local já contam não vira `None` mudo.
+        let nosso_id = self.device_id();
+        let nossa_chave = enc
+            .header
+            .keys
+            .iter()
+            .flat_map(|g| g.keys.iter())
+            .find(|k| k.rid == nosso_id)
+            .ok_or(ErroOmemo::SemChavePraEsteDevice)?;
+        if !nossa_chave.kex && !self.tem_sessao(de, enc.header.sid) {
+            return Err(ErroOmemo::SessaoAusente);
+        }
+
+        let texto = self
+            .mgr
+            .decrypt_message(&de.to_string(), &enc)
+            .ok_or_else(|| {
+                ErroOmemo::DecifragemRecusada(format!(
+                    "a dziber recusou a mensagem do device {}",
+                    enc.header.sid
+                ))
+            })?;
+        // Write-through (decisão 3): prekey consumida e sessão
+        // nascida na decifragem já estão no store quando o texto
+        // é dado como processado.
+        self.salvar()?;
+        Ok(texto)
     }
 
     /// O fingerprint conhecido de um device de contato — o do
     /// bundle registrado. `None` sem bundle registrado: a API não
     /// inventa fingerprint.
-    pub fn fingerprint(&self, _jid: &BareJid, _device_id: u32) -> Option<Fingerprint> {
-        unreachable!("stub da ph4")
+    pub fn fingerprint(&self, jid: &BareJid, device_id: u32) -> Option<Fingerprint> {
+        self.mgr
+            .bundle_cache
+            .get(&jid.to_string())
+            .and_then(|por_device| por_device.get(&device_id))
+            .map(|cache| Fingerprint::dos_bytes(cache.identity_key))
     }
 
     /// O estado de confiança guardado pra um device de contato.
-    pub fn confianca(&self, _jid: &BareJid, _device_id: u32) -> Option<Confianca> {
-        unreachable!("stub da ph4")
+    pub fn confianca(&self, jid: &BareJid, device_id: u32) -> Option<Confianca> {
+        self.mgr
+            .trust_store
+            .all_entries()
+            .into_iter()
+            .find(|(j, d, _)| j == &jid.to_string() && *d == device_id)
+            .map(|(_, _, status)| match status {
+                TrustStatus::Trusted => Confianca::Verificado,
+                TrustStatus::Untrusted => Confianca::Recusado,
+                TrustStatus::Undecided => Confianca::Indeciso,
+            })
     }
 
     /// Marca a confiança de um device de contato e persiste.
     pub fn definir_confianca(
         &mut self,
-        _jid: &BareJid,
-        _device_id: u32,
-        _confianca: Confianca,
+        jid: &BareJid,
+        device_id: u32,
+        confianca: Confianca,
     ) -> Result<(), ErroOmemo> {
-        unreachable!("stub da ph4")
+        let status = match confianca {
+            Confianca::Verificado => TrustStatus::Trusted,
+            Confianca::Recusado => TrustStatus::Untrusted,
+            Confianca::Indeciso => TrustStatus::Undecided,
+        };
+        self.mgr.trust_store.set(&jid.to_string(), device_id, status);
+        self.salvar()
+    }
+
+    fn tem_sessao(&self, jid: &BareJid, device_id: u32) -> bool {
+        self.mgr
+            .legacy_sessions
+            .get(&jid.to_string())
+            .and_then(|por_device| por_device.get(&device_id))
+            .is_some()
+    }
+
+    fn salvar(&self) -> Result<(), ErroOmemo> {
+        self.mgr
+            .save()
+            .map_err(|e| ErroOmemo::Persistencia(e.to_string()))
     }
 }

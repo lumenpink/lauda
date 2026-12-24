@@ -241,6 +241,22 @@ como o spike fazia em `omemo/src/main.rs`.
   `js` que a crate já declara pro alvo).
 - Hygiene (fmt + clippy `-D warnings`) verde.
 
+## Nota de bancada (ph5, 2026-12-23): "bundle idêntico" é equivalência de chaves, não de bytes da assinatura
+
+A §8.3 da spec de desenho pede "bundle byte a byte idêntico"
+após o restart. A bancada desta rodada mostrou o refinamento
+honesto: o `self_bundle()` da dziber **reassina** a signedPreKey
+a cada montagem, e o XEdDSA usa nonce aleatório — os bytes da
+`signedPreKeySignature` mudam entre duas montagens do mesmo
+estado, sem nada ter mudado. A garantia mecânica que o teste de
+restart prova é a que importa: **device id, identityKey,
+signedPreKey (id e chave) e o conjunto completo de prekeys
+idênticos** antes e depois, **e** a assinatura do bundle
+reaberto **verifica** contra a identityKey dele. Identidade de
+bytes da assinatura não é propriedade que esta crate ofereça —
+nem que faça falta: quem recebe o bundle verifica a assinatura,
+não a compara.
+
 ## Fora desta rodada (passos nomeados)
 
 - **Interop viva com o Conversations dela pelo Prosody dela** — o

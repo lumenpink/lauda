@@ -44,6 +44,83 @@ fn lista(ids: &[u32]) -> Element {
     ))
 }
 
+/// Dois bundles são o mesmo bundle se a signedPreKey (id e
+/// chave), a identityKey e o conjunto de prekeys são idênticos.
+/// A `signedPreKeySignature` fica fora da comparação de bytes:
+/// o XEdDSA da dziber assina com nonce aleatório, então os bytes
+/// da assinatura mudam a cada montagem mesmo sem nada mudar no
+/// estado — quem prova que ela é a mesma assinatura é a
+/// verificação criptográfica (`assinatura_do_bundle_confere`).
+fn bundles_equivalentes(a: &Element, b: &Element) -> bool {
+    let filho = |el: &Element, nome: &str| el.get_child(nome, pep::NS_AXOLOTL).cloned();
+    let spk = |el: &Element| {
+        filho(el, "signedPreKeyPublic").map(|s| {
+            (
+                s.attr("signedPreKeyId").map(str::to_owned),
+                s.text(),
+            )
+        })
+    };
+    let ik = |el: &Element| filho(el, "identityKey").map(|s| s.text());
+    let prekeys = |el: &Element| {
+        filho(el, "prekeys").map(|p| {
+            let mut lista: Vec<(String, String)> = p
+                .children()
+                .map(|pk| {
+                    (
+                        pk.attr("preKeyId").unwrap_or_default().to_owned(),
+                        pk.text(),
+                    )
+                })
+                .collect();
+            lista.sort();
+            lista
+        })
+    };
+    spk(a) == spk(b) && ik(a) == ik(b) && prekeys(a) == prekeys(b)
+}
+
+/// A `signedPreKeySignature` de um bundle verifica, pela
+/// XEdDSA, contra a identityKey do próprio bundle — a prova de
+/// que o bundle reaberto assina com a mesma identidade.
+fn assinatura_do_bundle_confere(bundle: &Element) -> bool {
+    use xeddsa::Verify;
+    use xeddsa::xed25519::PublicKey as ChaveXeddsa;
+
+    let texto_filho = |nome: &str| -> Option<String> {
+        bundle
+            .get_child(nome, pep::NS_AXOLOTL)
+            .map(|el| el.text())
+    };
+    let (Some(spk_txt), Some(ik_txt), Some(sig_txt)) = (
+        texto_filho("signedPreKeyPublic"),
+        texto_filho("identityKey"),
+        texto_filho("signedPreKeySignature"),
+    ) else {
+        return false;
+    };
+    let Ok(spk) = Base64.decode(spk_txt) else {
+        return false;
+    };
+    let Ok(ik_prefixed) = Base64.decode(ik_txt) else {
+        return false;
+    };
+    let Ok(sig) = Base64.decode(sig_txt) else {
+        return false;
+    };
+    let ik: [u8; 32] = match ik_prefixed.as_slice() {
+        [0x05, resto @ ..] => match resto.try_into() {
+            Ok(bytes) => bytes,
+            Err(_) => return false,
+        },
+        _ => return false,
+    };
+    let Ok(assinatura): Result<[u8; 64], _> = sig.as_slice().try_into() else {
+        return false;
+    };
+    ChaveXeddsa(ik).verify(&spk, &assinatura).is_ok()
+}
+
 /// Os `rid`s das `<key>` do header OMEMO de uma stanza.
 fn rids(stanza: &Element) -> Vec<u32> {
     let enc = stanza
@@ -238,7 +315,7 @@ fn restart_mecanico_bundle_identico_e_sessao_viva() {
 
     let id_antes = alice.device_id();
     let fp_antes = alice.fingerprint_proprio();
-    let bundle_antes = String::from(&alice.bundle_proprio().unwrap());
+    let bundle_antes = alice.bundle_proprio().unwrap();
 
     // Destrói o contexto: só o store sobrevive.
     drop(alice);
@@ -247,10 +324,18 @@ fn restart_mecanico_bundle_identico_e_sessao_viva() {
 
     assert_eq!(alice2.device_id(), id_antes, "o device id é o da conta");
     assert_eq!(alice2.fingerprint_proprio(), fp_antes);
-    let bundle_depois = String::from(&alice2.bundle_proprio().unwrap());
-    assert_eq!(
-        bundle_depois, bundle_antes,
-        "bundle byte a byte idêntico após o restart (prekey consumida continua consumida)"
+    let bundle_depois = alice2.bundle_proprio().unwrap();
+    assert!(
+        bundles_equivalentes(&bundle_antes, &bundle_depois),
+        "o bundle reaberto é o mesmo: mesma signedPreKey, mesma identityKey \
+         e o mesmo conjunto de prekeys (a consumida não volta, nenhuma se perde)"
+    );
+    // A assinatura XEdDSA é aleatorizada: os bytes mudam a cada
+    // `self_bundle()`, então a equivalência se prova verificando
+    // a assinatura nova contra a chave de identidade.
+    assert!(
+        assinatura_do_bundle_confere(&bundle_depois),
+        "a assinatura do bundle reaberto verifica contra a identityKey dele"
     );
     assert_eq!(
         alice2.confianca(&jid(BOB), 22222),

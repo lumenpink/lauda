@@ -783,6 +783,7 @@ dependencies = [
  "sasl",
  "sha1",
  "sha2",
+ "xeddsa",
 ]
 
 [[package]]

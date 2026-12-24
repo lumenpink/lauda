@@ -31,6 +31,11 @@ hmac = "0.12"
 pbkdf2 = "0.12"
 sha1 = "0.10"
 sha2 = "0.10"
+# Só pro teste de restart: verificar a assinatura XEdDSA do
+# bundle reaberto (a assinatura é aleatorizada, então a
+# equivalência do bundle se prova por verificação, não por
+# comparação de bytes da assinatura).
+xeddsa = "1"
 
 [lints]
 workspace = true
