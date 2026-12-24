@@ -143,15 +143,40 @@ As formas de fio que o Prosody dela aceitou ao vivo (lauda#228,
   `max_items=1`);
 - `publicar_bundle(device_id, &Element)` — publish no nó
   `…axolotl.bundles:<id>`, mesmas options sem `max_items`;
-- `pedir_items(node)` — `<pubsub><items node='…'><item
-  id='current'/>`;
+- `publicar_devicelist_sem_opcoes(&[u32])` e
+  `publicar_bundle_sem_opcoes(device_id, &Element)` — as mesmas
+  formas **sem** publish-options: a republicação que responde ao
+  `conflict` (correção da prova viva de 2026-12-24, abaixo);
+- `pedir_items(node)` — `<pubsub><items node='…'/>`: **todos**
+  os items do nó, sem filtro por id (correção da prova viva de
+  2026-12-24, abaixo);
 - `extrair_payload(&Element, node)` — da resposta de items, o
-  elemento payload (list/bundle) do item;
+  elemento payload (list/bundle) do item presente no nó,
+  qualquer que seja o id dele;
 - `erro_de_publicacao(&Element)` — classifica o IQ de erro de um
   publish: `precondition-not-met` vira o fato nomeado
   `PrecondicaoFaltante` (a spec de desenho §5.3: criar o nó com as
   opções certas e republicar — decisão da camada de sessão, não
-  erro fatal); outras conditions viram `RecusaDoServidor(String)`.
+  erro fatal); `conflict` vira `ConflitoDeOpcoes` (idem:
+  republicar sem publish-options); outras conditions viram
+  `RecusaDoServidor(String)`.
+
+**Correções da prova viva (2026-12-24, pós-ph8):** dois
+defeitos que a suíte não via e a bancada ao vivo desmascarou.
+(1) A devicelist da conta de bancada já existia no Prosody,
+criada na era de outro cliente, com configuração própria; o
+publish com publish-options divergentes foi recusado com
+`conflict` (XEP-0060: as opções têm que casar com a config do
+nó) e o device ficou invisível. Conduta: `conflict` é fato
+nomeado e a camada de sessão republica sem publish-options — o
+nó existente impõe a config dele. (2) A busca da devicelist da
+conta principal voltava vazia com os devices dela vivos e
+publicados: o pedido filtrava pelo item de id `current`, e o
+cliente dela publica o item com outro id — o serviço respondia
+`<items/>` vazio pra um item que existe. Conduta: o pedido não
+filtra por id e a leitura considera o item presente no nó; erro
+do servidor segue fato distinto de vazio (quem chama classifica
+o erro antes de extrair — erro nunca vira "sem item").
 
 O módulo monta **payloads** de IQ; quem embrulha em `<iq>` e
 correlaciona por id é o transporte/motor (o `iq_set` do #269 é do

@@ -567,17 +567,17 @@ fn formas_pep() {
         "o item carrega o bundle"
     );
 
-    // Pedido de items.
+    // Pedido de items: o nó inteiro, sem filtro por id de item
+    // (o item nem sempre se chama `current` — ver
+    // `busca_items_aceita_o_item_presente_no_no`).
     let pedido = pep::pedir_items(&pep::no_devicelist());
     let items = pedido
         .get_child("items", pep::NS_PUBSUB)
         .expect("items presente");
     assert_eq!(items.attr("node"), Some(pep::no_devicelist().as_str()));
-    assert_eq!(
-        items
-            .get_child("item", pep::NS_PUBSUB)
-            .and_then(|i| i.attr("id")),
-        Some("current")
+    assert!(
+        items.get_child("item", pep::NS_PUBSUB).is_none(),
+        "o pedido não filtra por id de item"
     );
 
     // Extração do payload de uma resposta de items.
@@ -623,6 +623,145 @@ fn formas_pep() {
     );
     let iq_ok = elemento("<iq xmlns='jabber:client' type='result'/>");
     assert_eq!(pep::erro_de_publicacao(&iq_ok), None);
+}
+
+/// O roteiro da prova viva de 2026-12-24 (lauda#270): o nó da
+/// devicelist da conta de bancada já existia no Prosody (criado
+/// na era de outro cliente) com configuração própria, e o
+/// publish com publish-options divergentes foi recusado com
+/// `conflict` — o XEP-0060 manda o serviço recusar quando as
+/// opções não casam com a config do nó. A conduta nomeada é
+/// republicar **sem** publish-options: o nó existente impõe a
+/// config dele.
+#[test]
+fn formas_pep_conflito_republica_sem_opcoes() {
+    // 1. Publicar (com opções): a forma de sempre.
+    let publish = pep::publicar_devicelist(&[703762365]);
+    assert!(
+        publish
+            .get_child("publish-options", pep::NS_PUBSUB)
+            .is_some(),
+        "o publish normal carrega publish-options"
+    );
+
+    // 2. O servidor recusa com `conflict`: fato nomeado próprio —
+    //    nem precondição faltante, nem recusa genérica.
+    let iq_conflito = elemento(
+        "<iq xmlns='jabber:client' type='error'>\
+           <error type='cancel'>\
+             <conflict xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>\
+           </error></iq>",
+    );
+    assert_eq!(
+        pep::erro_de_publicacao(&iq_conflito),
+        Some(ErroPublicacao::ConflitoDeOpcoes)
+    );
+
+    // 3. Republicar sem opções: mesmo nó, mesmo item, mesmo
+    //    payload — e nenhum <publish-options> pro serviço
+    //    recusar de novo.
+    let republicado = pep::publicar_devicelist_sem_opcoes(&[703762365]);
+    let pub_r = republicado
+        .get_child("publish", pep::NS_PUBSUB)
+        .expect("publish presente");
+    assert_eq!(
+        pub_r.attr("node"),
+        Some("eu.siacs.conversations.axolotl.devicelist")
+    );
+    assert!(
+        republicado
+            .get_child("publish-options", pep::NS_PUBSUB)
+            .is_none(),
+        "a republicação não carrega publish-options"
+    );
+    let lista = pub_r
+        .get_child("item", pep::NS_PUBSUB)
+        .and_then(|i| i.get_child("list", pep::NS_AXOLOTL))
+        .expect("payload é a <list>");
+    let ids: Vec<Option<&str>> = lista.children().map(|d| d.attr("id")).collect();
+    assert_eq!(ids, vec![Some("703762365")]);
+
+    // O bundle tem a mesma forma sem opções.
+    let bundle = elemento(&format!("<bundle xmlns='{}'/>", pep::NS_AXOLOTL));
+    let republicado_bundle = pep::publicar_bundle_sem_opcoes(703762365, &bundle);
+    assert!(
+        republicado_bundle
+            .get_child("publish-options", pep::NS_PUBSUB)
+            .is_none(),
+        "o bundle republicado não carrega publish-options"
+    );
+    assert_eq!(
+        republicado_bundle
+            .get_child("publish", pep::NS_PUBSUB)
+            .and_then(|p| p.attr("node")),
+        Some("eu.siacs.conversations.axolotl.bundles:703762365")
+    );
+
+    // 4. Aceito: a resposta ao publish republicado é um result —
+    //    nenhum erro de publicação a classificar.
+    let iq_ok = elemento("<iq xmlns='jabber:client' type='result'/>");
+    assert_eq!(pep::erro_de_publicacao(&iq_ok), None);
+}
+
+/// O segundo sintoma da prova viva de 2026-12-24 (lauda#270):
+/// a busca da devicelist da conta principal voltava "sem item"
+/// com os devices dela vivos e publicados. Os dois formatos de
+/// resposta dublados aqui separam as hipóteses:
+/// - **item com outro id**: o cliente dela não publica o item
+///   como `current`; um pedido filtrado por esse id recebe
+///   `<items/>` vazio de um nó que tem item. A leitura correta
+///   considera o item presente no nó, qualquer que seja o id —
+///   é este o defeito corrigido (`pedir_items` sem filtro).
+/// - **erro do servidor**: um IQ de erro (ex.: `not-authorized`
+///   por assinatura) é recusa nomeada, nunca "nó vazio" — quem
+///   chama classifica o erro antes de extrair, e os dois fatos
+///   não se confundem.
+#[test]
+fn busca_items_aceita_o_item_presente_no_no() {
+    // Item presente com id que não é `current`: extrai.
+    let resposta_outro_id = elemento(&format!(
+        "<iq xmlns='jabber:client' type='result'>\
+           <pubsub xmlns='{pubsub}'><items node='{no}'>\
+             <item id='4f3c9a10-7b2d-4e55-9c01-aa55f00d1234'>\
+               <list xmlns='{axolotl}'><device id='1888458401'/><device id='915384781'/></list>\
+             </item>\
+           </items></pubsub></iq>",
+        pubsub = pep::NS_PUBSUB,
+        no = pep::no_devicelist(),
+        axolotl = pep::NS_AXOLOTL,
+    ));
+    let payload = pep::extrair_payload(&resposta_outro_id, &pep::no_devicelist())
+        .expect("o item presente no nó é extraído, qualquer que seja o id");
+    assert_eq!(payload.name(), "list");
+    assert_eq!(payload.children().count(), 2);
+
+    // Nó vazio de verdade: `<items/>` sem item é `None` — vazio
+    // é vazio, e se diz como vazio.
+    let resposta_vazia = elemento(&format!(
+        "<iq xmlns='jabber:client' type='result'>\
+           <pubsub xmlns='{pubsub}'><items node='{no}'/></pubsub></iq>",
+        pubsub = pep::NS_PUBSUB,
+        no = pep::no_devicelist(),
+    ));
+    assert_eq!(
+        pep::extrair_payload(&resposta_vazia, &pep::no_devicelist()),
+        None
+    );
+
+    // Erro do servidor: classificável pelo nome, fato distinto
+    // do vazio — nunca passa por "sem item".
+    let iq_erro_acesso = elemento(
+        "<iq xmlns='jabber:client' type='error'>\
+           <error type='auth'>\
+             <not-authorized xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>\
+           </error></iq>",
+    );
+    assert_eq!(
+        pep::erro_de_publicacao(&iq_erro_acesso),
+        Some(ErroPublicacao::RecusaDoServidor(
+            "not-authorized".to_owned()
+        ))
+    );
 }
 
 /// O contrato do `StoreMemoria` direto na trait da dziber: a

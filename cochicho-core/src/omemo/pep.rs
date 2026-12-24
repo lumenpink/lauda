@@ -30,6 +30,11 @@ pub fn no_bundle(device_id: u32) -> String {
 /// item `current` e publish-options nas formas provadas
 /// (`access_model=open`, `persist_items=true`, `max_items=1`).
 pub fn publicar_devicelist(dispositivos: &[u32]) -> Element {
+    publicar(no_devicelist(), lista_devicelist(dispositivos), Some("1"))
+}
+
+/// O `<list>` da devicelist com os devices dados.
+fn lista_devicelist(dispositivos: &[u32]) -> Element {
     let mut lista = Element::builder("list", NS_AXOLOTL).build();
     for id in dispositivos {
         let device = Element::builder("device", NS_AXOLOTL)
@@ -37,7 +42,7 @@ pub fn publicar_devicelist(dispositivos: &[u32]) -> Element {
             .build();
         lista.append_child(device);
     }
-    publicar(no_devicelist(), lista, Some("1"))
+    lista
 }
 
 /// O `<pubsub>` de publish do bundle de um device: item
@@ -47,23 +52,46 @@ pub fn publicar_bundle(device_id: u32, bundle: &Element) -> Element {
     publicar(no_bundle(device_id), bundle.clone(), None)
 }
 
-/// O `<pubsub>` de pedido de items de um nó, item `current`.
+/// O `<pubsub>` de publish da devicelist **sem** publish-options:
+/// a republicação que responde ao `conflict` (ver
+/// `ErroPublicacao::ConflitoDeOpcoes`). Mesmo nó, mesmo item
+/// `current`, mesmo payload — sem o formulário de opções, porque
+/// o nó existente impõe a configuração dele.
+pub fn publicar_devicelist_sem_opcoes(dispositivos: &[u32]) -> Element {
+    publicar_sem_opcoes(no_devicelist(), lista_devicelist(dispositivos))
+}
+
+/// O `<pubsub>` de publish do bundle **sem** publish-options:
+/// o par de `publicar_devicelist_sem_opcoes` pro nó do device.
+pub fn publicar_bundle_sem_opcoes(device_id: u32, bundle: &Element) -> Element {
+    publicar_sem_opcoes(no_bundle(device_id), bundle.clone())
+}
+
+/// O `<pubsub>` de pedido de items de um nó: **todos** os items,
+/// sem filtro por id. Os nós OMEMO guardam um item só por
+/// desenho, mas nem todo cliente publica esse item com o id
+/// `current` — pedir por id faz o serviço responder `<items/>`
+/// vazio pra um item que existe com outro id (prova viva do
+/// lauda#270, 2026-12-24: a devicelist da conta principal
+/// "sumia" com os devices vivos e publicados). A leitura
+/// considera o item presente no nó, qualquer que seja o id.
 pub fn pedir_items(no: &str) -> Element {
-    let item = Element::builder("item", NS_PUBSUB)
-        .attr(xml_ncname!("id").to_owned(), "current")
-        .build();
-    let mut items = Element::builder("items", NS_PUBSUB)
+    let items = Element::builder("items", NS_PUBSUB)
         .attr(xml_ncname!("node").to_owned(), no.to_owned())
         .build();
-    items.append_child(item);
     let mut pubsub = Element::builder("pubsub", NS_PUBSUB).build();
     pubsub.append_child(items);
     pubsub
 }
 
-/// Extrai o elemento payload (list/bundle) do item `current` de
-/// uma resposta de items do nó dado. `None` se a resposta não
-/// traz o nó ou o item.
+/// Extrai o elemento payload (list/bundle) do item presente
+/// numa resposta de items do nó dado — **qualquer que seja o id
+/// do item**: os nós OMEMO guardam um item só, e nem todo
+/// cliente o publica como `current`. `None` se a resposta não
+/// traz o nó ou o nó veio sem item (nó vazio). Um IQ de **erro**
+/// não é entrada desta função: quem chama classifica o erro
+/// antes (`erro_de_publicacao`, ou o erro nomeado do transporte)
+/// — erro e vazio são fatos diferentes e nunca se confundem.
 pub fn extrair_payload(resposta: &Element, no: &str) -> Option<Element> {
     let pubsub = if resposta.is("pubsub", NS_PUBSUB) {
         resposta.clone()
@@ -85,6 +113,17 @@ pub enum ErroPublicacao {
     /// pedidas — criar o nó com as opções certas e republicar.
     /// Não é erro fatal; é o fluxo normal de primeiro publish.
     PrecondicaoFaltante,
+    /// `conflict`: o nó **já existe** com configuração própria
+    /// (criado por outro cliente) e as publish-options enviadas
+    /// não casam com ela — o XEP-0060 manda o serviço recusar
+    /// nesse caso. Não é erro fatal: republicar **sem**
+    /// publish-options (`publicar_devicelist_sem_opcoes` /
+    /// `publicar_bundle_sem_opcoes`), porque o nó existente
+    /// impõe a configuração dele. Prova viva do lauda#270
+    /// (2026-12-24): a devicelist da conta de bancada, criada na
+    /// era de outro cliente, recusou o publish com `conflict` e
+    /// o device ficou invisível pros outros clientes.
+    ConflitoDeOpcoes,
     /// Outra condition do servidor, pelo nome.
     RecusaDoServidor(String),
 }
@@ -97,16 +136,26 @@ pub fn erro_de_publicacao(iq: &Element) -> Option<ErroPublicacao> {
     }
     let erro = iq.children().find(|c| c.name() == "error")?;
     let condicao = erro.children().next()?;
-    if condicao.name() == "precondition-not-met" {
-        Some(ErroPublicacao::PrecondicaoFaltante)
-    } else {
-        Some(ErroPublicacao::RecusaDoServidor(condicao.name().to_owned()))
+    match condicao.name() {
+        "precondition-not-met" => Some(ErroPublicacao::PrecondicaoFaltante),
+        "conflict" => Some(ErroPublicacao::ConflitoDeOpcoes),
+        outro => Some(ErroPublicacao::RecusaDoServidor(outro.to_owned())),
     }
 }
 
 /// Monta o `<pubsub>` de publish de um payload num nó, com as
 /// publish-options provadas do spike.
 fn publicar(no: String, payload: Element, max_items: Option<&str>) -> Element {
+    publicar_interno(no, payload, Some(opcoes_de_publicacao(max_items)))
+}
+
+/// Monta o `<pubsub>` de publish de um payload num nó **sem**
+/// publish-options: a forma da republicação pós-`conflict`.
+fn publicar_sem_opcoes(no: String, payload: Element) -> Element {
+    publicar_interno(no, payload, None)
+}
+
+fn publicar_interno(no: String, payload: Element, opcoes: Option<Element>) -> Element {
     let mut item = Element::builder("item", NS_PUBSUB)
         .attr(xml_ncname!("id").to_owned(), "current")
         .build();
@@ -117,7 +166,9 @@ fn publicar(no: String, payload: Element, max_items: Option<&str>) -> Element {
     publish.append_child(item);
     let mut pubsub = Element::builder("pubsub", NS_PUBSUB).build();
     pubsub.append_child(publish);
-    pubsub.append_child(opcoes_de_publicacao(max_items));
+    if let Some(opcoes) = opcoes {
+        pubsub.append_child(opcoes);
+    }
     pubsub
 }
 
