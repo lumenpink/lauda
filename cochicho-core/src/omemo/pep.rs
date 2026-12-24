@@ -100,9 +100,7 @@ pub fn erro_de_publicacao(iq: &Element) -> Option<ErroPublicacao> {
     if condicao.name() == "precondition-not-met" {
         Some(ErroPublicacao::PrecondicaoFaltante)
     } else {
-        Some(ErroPublicacao::RecusaDoServidor(
-            condicao.name().to_owned(),
-        ))
+        Some(ErroPublicacao::RecusaDoServidor(condicao.name().to_owned()))
     }
 }
 
@@ -153,8 +151,8 @@ fn campo(var: &str, tipo: Option<&str>, valor: &str) -> Element {
     let valor_el = Element::builder("value", NS_XDATA)
         .append(valor.to_owned())
         .build();
-    let mut campo = Element::builder("field", NS_XDATA)
-        .attr(xml_ncname!("var").to_owned(), var.to_owned());
+    let mut campo =
+        Element::builder("field", NS_XDATA).attr(xml_ncname!("var").to_owned(), var.to_owned());
     if let Some(tipo) = tipo {
         campo = campo.attr(xml_ncname!("type").to_owned(), tipo.to_owned());
     }

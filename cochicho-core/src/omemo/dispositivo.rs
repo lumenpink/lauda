@@ -6,8 +6,8 @@
 use std::fmt;
 
 use dziber_omemo::{
-    Bundle, OmemoManager, OmemoStore, TrustStatus, build_bundle_element_v0,
-    build_message_stanza, parse_bundle, parse_device_list, parse_encrypted_message,
+    Bundle, OmemoManager, OmemoStore, TrustStatus, build_bundle_element_v0, build_message_stanza,
+    parse_bundle, parse_device_list, parse_encrypted_message,
 };
 use jid::BareJid;
 use minidom::Element;
@@ -289,9 +289,12 @@ impl DispositivoOmemo {
                 .collect();
             return Err(ErroOmemo::SemSessao(faltantes));
         }
-        let enc = self.mgr.encrypt_message(&para.to_string(), texto).ok_or_else(|| {
-            ErroOmemo::CifragemRecusada("a dziber não produziu mensagem".to_owned())
-        })?;
+        let enc = self
+            .mgr
+            .encrypt_message(&para.to_string(), texto)
+            .ok_or_else(|| {
+                ErroOmemo::CifragemRecusada("a dziber não produziu mensagem".to_owned())
+            })?;
 
         // A cobertura se lê do header produzido: quem tem <key>
         // recebeu; conhecido sem <key> ficou de fora.
@@ -329,12 +332,8 @@ impl DispositivoOmemo {
             }
         }
 
-        let stanza = fronteira::para_nucleo(&build_message_stanza(
-            &para.to_string(),
-            &enc,
-            id,
-            None,
-        ))?;
+        let stanza =
+            fronteira::para_nucleo(&build_message_stanza(&para.to_string(), &enc, id, None))?;
         // Write-through (decisão 3): o ratchet avançou na cifra;
         // a stanza só é devolvida com o estado persistido.
         self.salvar()?;
@@ -425,7 +424,9 @@ impl DispositivoOmemo {
             Confianca::Recusado => TrustStatus::Untrusted,
             Confianca::Indeciso => TrustStatus::Undecided,
         };
-        self.mgr.trust_store.set(&jid.to_string(), device_id, status);
+        self.mgr
+            .trust_store
+            .set(&jid.to_string(), device_id, status);
         self.salvar()
     }
 

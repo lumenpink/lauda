@@ -71,8 +71,7 @@ impl OmemoStore for StoreMemoria {
     }
 
     fn save_account(&self, account: &OmemoAccount, key: &[u8; 32]) -> Result<(), ErroCaixa> {
-        self.estado.lock().unwrap().conta =
-            Some((account.pickle(key), *key, account.device_id));
+        self.estado.lock().unwrap().conta = Some((account.pickle(key), *key, account.device_id));
         Ok(())
     }
 

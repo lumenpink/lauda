@@ -11,5 +11,7 @@ mod dispositivo;
 mod fronteira;
 mod store_memoria;
 
-pub use dispositivo::{Cobertura, Confianca, DispositivoOmemo, ErroOmemo, Fingerprint, ParDispositivo};
+pub use dispositivo::{
+    Cobertura, Confianca, DispositivoOmemo, ErroOmemo, Fingerprint, ParDispositivo,
+};
 pub use store_memoria::StoreMemoria;

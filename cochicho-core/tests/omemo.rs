@@ -6,8 +6,8 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as Base64;
-use cochicho_core::omemo::pep::{self, ErroPublicacao};
 use cochicho_core::omemo::ParDispositivo;
+use cochicho_core::omemo::pep::{self, ErroPublicacao};
 use cochicho_core::{Confianca, DispositivoOmemo, ErroOmemo, StoreMemoria};
 use jid::BareJid;
 use minidom::Element;
@@ -54,12 +54,8 @@ fn lista(ids: &[u32]) -> Element {
 fn bundles_equivalentes(a: &Element, b: &Element) -> bool {
     let filho = |el: &Element, nome: &str| el.get_child(nome, pep::NS_AXOLOTL).cloned();
     let spk = |el: &Element| {
-        filho(el, "signedPreKeyPublic").map(|s| {
-            (
-                s.attr("signedPreKeyId").map(str::to_owned),
-                s.text(),
-            )
-        })
+        filho(el, "signedPreKeyPublic")
+            .map(|s| (s.attr("signedPreKeyId").map(str::to_owned), s.text()))
     };
     let ik = |el: &Element| filho(el, "identityKey").map(|s| s.text());
     let prekeys = |el: &Element| {
@@ -88,9 +84,7 @@ fn assinatura_do_bundle_confere(bundle: &Element) -> bool {
     use xeddsa::xed25519::PublicKey as ChaveXeddsa;
 
     let texto_filho = |nome: &str| -> Option<String> {
-        bundle
-            .get_child(nome, pep::NS_AXOLOTL)
-            .map(|el| el.text())
+        bundle.get_child(nome, pep::NS_AXOLOTL).map(|el| el.text())
     };
     let (Some(spk_txt), Some(ik_txt), Some(sig_txt)) = (
         texto_filho("signedPreKeyPublic"),
@@ -189,10 +183,7 @@ fn nascimento_id_fingerprint_e_bundle() {
     let prekeys = bundle
         .get_child("prekeys", pep::NS_AXOLOTL)
         .expect("bundle com prekeys");
-    assert!(
-        prekeys.children().count() > 0,
-        "bundle publica prekeys"
-    );
+    assert!(prekeys.children().count() > 0, "bundle publica prekeys");
 }
 
 #[test]
@@ -223,9 +214,7 @@ fn ciclo_local_dois_devices() {
     // device vindo do sid do header.
     bob.registrar_devicelist(&jid(ALICE), &lista(&[11111]))
         .unwrap();
-    let (stanza2, _) = bob
-        .cifrar(&jid(ALICE), "resposta do bob", "c2")
-        .unwrap();
+    let (stanza2, _) = bob.cifrar(&jid(ALICE), "resposta do bob", "c2").unwrap();
     let texto2 = alice.decifrar(&jid(BOB), &stanza2).unwrap();
     assert_eq!(texto2, "resposta do bob");
 
@@ -262,9 +251,7 @@ fn fan_out_multi_device() {
         .registrar_bundle(&jid(ALICE), 11112, &alice2.bundle_proprio().unwrap())
         .unwrap();
 
-    let (stanza, cobertura) = alice1
-        .cifrar(&jid(BOB), "oi pra todo mundo", "f1")
-        .unwrap();
+    let (stanza, cobertura) = alice1.cifrar(&jid(BOB), "oi pra todo mundo", "f1").unwrap();
     assert_eq!(
         rids(&stanza),
         vec![11112, 22221, 22222],
@@ -292,8 +279,8 @@ fn fan_out_multi_device() {
 #[test]
 fn restart_mecanico_bundle_identico_e_sessao_viva() {
     let store_alice = StoreMemoria::novo();
-    let mut alice = DispositivoOmemo::abrir(jid(ALICE), Some(11111), Box::new(store_alice.clone()))
-        .unwrap();
+    let mut alice =
+        DispositivoOmemo::abrir(jid(ALICE), Some(11111), Box::new(store_alice.clone())).unwrap();
     let (mut bob, _sb) = novo_device(BOB, 22222);
 
     // O Bob cifra pra Alice: a decifragem consome uma prekey dela
@@ -369,7 +356,10 @@ fn restart_mecanico_bundle_identico_e_sessao_viva() {
     let (s3, _) = alice2
         .cifrar(&jid(BOB), "resposta apos restart", "r3")
         .unwrap();
-    assert_eq!(bob.decifrar(&jid(ALICE), &s3).unwrap(), "resposta apos restart");
+    assert_eq!(
+        bob.decifrar(&jid(ALICE), &s3).unwrap(),
+        "resposta apos restart"
+    );
 
     // A devicelist da Carol — sem sessão que a sustente — voltou
     // da persistência, exata.
@@ -384,7 +374,10 @@ fn restart_mecanico_bundle_identico_e_sessao_viva() {
     let (s4, _) = alice2
         .cifrar(&jid(CAROL), "oi depois do restart", "r4")
         .unwrap();
-    assert!(tem_kex(&s4), "sem sessão prévia, a cifra usa o bundle em cache");
+    assert!(
+        tem_kex(&s4),
+        "sem sessão prévia, a cifra usa o bundle em cache"
+    );
     assert_eq!(
         carol.decifrar(&jid(ALICE), &s4).unwrap(),
         "oi depois do restart"
@@ -496,17 +489,11 @@ fn confianca_e_fingerprint_de_contato() {
     alice
         .definir_confianca(&jid(BOB), 22222, Confianca::Indeciso)
         .unwrap();
-    assert_eq!(
-        alice.confianca(&jid(BOB), 22222),
-        Some(Confianca::Indeciso)
-    );
+    assert_eq!(alice.confianca(&jid(BOB), 22222), Some(Confianca::Indeciso));
     alice
         .definir_confianca(&jid(BOB), 22222, Confianca::Recusado)
         .unwrap();
-    assert_eq!(
-        alice.confianca(&jid(BOB), 22222),
-        Some(Confianca::Recusado)
-    );
+    assert_eq!(alice.confianca(&jid(BOB), 22222), Some(Confianca::Recusado));
 
     // A consulta é pelo par (jid, device): mesmo jid com outro
     // device, ou outro jid com o mesmo device, não acham a
@@ -532,7 +519,10 @@ fn formas_pep() {
         pep::no_devicelist(),
         "eu.siacs.conversations.axolotl.devicelist"
     );
-    assert_eq!(no_publicar.attr("node"), Some(pep::no_devicelist().as_str()));
+    assert_eq!(
+        no_publicar.attr("node"),
+        Some(pep::no_devicelist().as_str())
+    );
     let item = no_publicar
         .get_child("item", pep::NS_PUBSUB)
         .expect("item presente");
@@ -584,7 +574,9 @@ fn formas_pep() {
         .expect("items presente");
     assert_eq!(items.attr("node"), Some(pep::no_devicelist().as_str()));
     assert_eq!(
-        items.get_child("item", pep::NS_PUBSUB).and_then(|i| i.attr("id")),
+        items
+            .get_child("item", pep::NS_PUBSUB)
+            .and_then(|i| i.attr("id")),
         Some("current")
     );
 
@@ -598,8 +590,7 @@ fn formas_pep() {
         no = pep::no_devicelist(),
         axolotl = pep::NS_AXOLOTL,
     ));
-    let payload = pep::extrair_payload(&resposta, &pep::no_devicelist())
-        .expect("payload extraído");
+    let payload = pep::extrair_payload(&resposta, &pep::no_devicelist()).expect("payload extraído");
     assert_eq!(payload.name(), "list");
     assert_eq!(
         pep::extrair_payload(&resposta, &pep::no_bundle(22222)),
