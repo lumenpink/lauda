@@ -108,7 +108,7 @@ jobs:
     name: "Version Bump pós-merge (cccp)"
     if: github.server_url == 'https://github.com' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    needs: [test]
+    needs: [deploy-banca]
     container:
       image: ghcr.io/lumenpink/gost-ci-wasm:latest
     env:
@@ -510,6 +510,7 @@ jobs:
           path: target/dist/apk
 
       - name: "Publish All Artifacts Atomically to Forgejo Generic Packages"
+        id: pub
         env:
           GAMBI_2LP_IN_TOKEN: ${{ secrets.REGISTRY_TOKEN || secrets.GAMBI_2LP_IN_TOKEN || secrets.FORGEJO_TOKEN }}
         run: |
@@ -546,6 +547,44 @@ jobs:
           if [ -d site ]; then
             cccp package upload site --version "$VERSION"
           fi
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+      - name: "Emit Artifact Descriptors"
+        if: steps.pub.outputs.published == 'true'
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          FORGE_URL="${FORGE_URL%/}"
+          OWNER="${FORGE_REPO%%/*}"
+          PKGNAME="${FORGE_REPO##*/}"
+          mkdir -p descriptors
+          emit() {
+            file="$1"; type="$2"
+            base="$(basename "$file")"
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            printf '{"type":"%s","name":"%s","version":"%s","location":"%s","digest":"%s"}\n' \
+              "$type" "$base" "$VERSION" \
+              "${FORGE_URL}/api/packages/${OWNER}/generic/${PKGNAME}/${VERSION}/${base}" \
+              "$digest" > "descriptors/${base}.json"
+          }
+          for apk in target/dist/apk/*.apk site/*.apk; do
+            [ -f "$apk" ] || continue
+            emit "$apk" apk
+          done
+          for pkg in dist/packages/*; do
+            [ -f "$pkg" ] || continue
+            case "$pkg" in *SHA256SUMS) continue ;; esac
+            emit "$pkg" binary
+          done
+          ls -l descriptors/
+
+      - name: "Upload Artifact Descriptors"
+        if: steps.pub.outputs.published == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: descriptor-lauda
+          path: descriptors/
+          if-no-files-found: error
 
   deploy-apk:
     name: "Build Android APK & Sync Pratilera"
@@ -619,3 +658,50 @@ jobs:
       - name: "Push Image to Autonomous Registry"
         run: |
           docker push gambi.2lp.in/lumen/lauda-server:latest
+
+  notify:
+    name: "Notify Gossnab (ci_ready)"
+    needs: [deploy-banca]
+    if: success() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && vars.GOSSNAB_URL != '' && vars.GOSSNAB_AUDIENCE != ''
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: "Baixar os descritores dos artefatos"
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: descriptor-*
+          path: descriptors
+          merge-multiple: true
+
+      - name: "Montar o manifesto"
+        id: manifest
+        run: |
+          count=$(find descriptors -name '*.json' 2>/dev/null | wc -l)
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          if [ "$count" -gt 0 ]; then
+            jq -s '{repo: "${{ github.repository }}", sha: "${{ github.sha }}", artifacts: .}' descriptors/*.json > ci-manifest.json
+          fi
+
+      - name: "Publicar o manifesto na release latest"
+        if: steps.manifest.outputs.count != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "latest (CI)"
+          gh release edit latest --draft=false --prerelease=false
+          gh release upload latest ci-manifest.json --clobber
+
+      - name: "Notificar o Gossnab (ci_ready)"
+        if: steps.manifest.outputs.count != '0'
+        run: |
+          token="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=${{ vars.GOSSNAB_AUDIENCE }}" | jq -r .value)"
+          curl -fsS -X POST "${{ vars.GOSSNAB_URL }}/api/v1/webhooks/github" \
+            -H "X-GitHub-Event: ci_ready" \
+            -H "Authorization: Bearer $token" \
+            -H "Content-Type: application/json" \
+            --data-binary @ci-manifest.json
