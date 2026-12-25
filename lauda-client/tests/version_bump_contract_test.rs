@@ -15,8 +15,12 @@
 //!    (`vars.FORGE_URL`/`vars.FORGE_REPO`); sem elas o job pula
 //!    como verde (desacoplamento, #251).
 //! 2. `scripts/version-code.sh` deriva o versionCode Android da versão
-//!    calculada pelo cccp de forma monotônica e acima de todos os
-//!    códigos já publicados.
+//!    calculada pelo cccp pela derivação canônica da fábrica
+//!    (gost#101): `-dev.<N>` -> N; `X.Y.Z` limpo -> X*10000+Y*100+Z.
+//!    Até o #296 o script usava a fórmula de data do #233
+//!    (AAMMDD*1000 + NNN mod 1000), que o gate do Kombinat
+//!    (kombinat#75) recusa na entrega — a fórmula foi aposentada e
+//!    este contrato trava a canônica.
 //!
 //! Desde o #290 (guarda de versão fantasma, gossnab#135) o encadeamento
 //! mudou: o `version-bump` NÃO depende mais só do job de testes — ele
@@ -145,7 +149,7 @@ fn workflow_tem_job_version_bump_com_contrato_completo() {
     );
 }
 
-fn version_code(version: &str, head_date: &str) -> i64 {
+fn version_code(version: &str) -> i64 {
     let script = repo_root().join("scripts/version-code.sh");
     assert!(
         script.exists(),
@@ -154,12 +158,11 @@ fn version_code(version: &str, head_date: &str) -> i64 {
     let output = Command::new("bash")
         .arg(&script)
         .arg(version)
-        .arg(head_date)
         .output()
         .expect("falha ao executar scripts/version-code.sh");
     assert!(
         output.status.success(),
-        "version-code.sh falhou para {version}@{head_date}: {}",
+        "version-code.sh falhou para {version}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout)
@@ -171,52 +174,46 @@ fn version_code(version: &str, head_date: &str) -> i64 {
 
 #[test]
 fn version_code_deriva_da_versao_calculada() {
-    assert_eq!(
-        version_code("0.6.0-dev.307+20261218.6422224", "20261218"),
-        261218307
-    );
-    assert_eq!(version_code("0.6.0-dev.262", "20261212"), 261212262);
-    assert_eq!(
-        version_code("0.7.0-dev.1234+20270101.abcdef0", "20270101"),
-        270101234
-    );
-    assert_eq!(version_code("0.6.0", "20270102"), 270102000);
+    // Derivação canônica (#296, gost#101): -dev.<N> -> N, sem data,
+    // sem mod — é o contador que o gate do Kombinat confere na entrega.
+    assert_eq!(version_code("0.6.0-dev.307+20261218.6422224"), 307);
+    assert_eq!(version_code("0.6.0-dev.262"), 262);
+    assert_eq!(version_code("0.7.0-dev.1234+20270101.abcdef0"), 1234);
+    // Release limpa X.Y.Z -> X*10000 + Y*100 + Z (mesma fórmula do
+    // lacraia, que passa no gate).
+    assert_eq!(version_code("0.6.0"), 600);
+    assert_eq!(version_code("0.7.2"), 702);
+    assert_eq!(version_code("1.0.0"), 10000);
 }
 
 #[test]
 fn version_code_eh_monotonico_e_vence_os_publicados() {
-    let novo = version_code("0.6.0-dev.307+20261218.6422224", "20261218");
-    assert!(novo > 267, "deve vencer o 267 relatado no aparelho: {novo}");
-    assert!(novo > 262, "deve vencer o 262 do índice: {novo}");
+    let novo = version_code("0.6.0-dev.402+20261223.d2e9c7f");
     assert!(
-        novo > 26121519,
-        "deve vencer o carimbo de data legado já publicado: {novo}"
+        novo > 316,
+        "deve vencer o 316 publicado no índice da Pratilera: {novo}"
     );
     assert!(novo < 2_100_000_000, "teto do Android: {novo}");
 
-    let seguinte = version_code("0.6.0-dev.308+20261218.aaaaaaa", "20261218");
-    assert!(seguinte > novo, "mesmo dia, dev seguinte deve ser maior");
-    let dia_seguinte = version_code("0.7.0-dev.1+20261219.bbbbbbb", "20261219");
-    assert!(
-        dia_seguinte > novo,
-        "dia seguinte deve ser maior mesmo com NNN menor"
-    );
+    let seguinte = version_code("0.6.0-dev.403+20261224.aaaaaaa");
+    assert!(seguinte > novo, "dev seguinte deve ser maior");
 }
 
 #[test]
 fn version_code_rejeita_versao_invalida() {
     let script = repo_root().join("scripts/version-code.sh");
     assert!(script.exists(), "scripts/version-code.sh ausente");
-    let output = Command::new("bash")
-        .arg(&script)
-        .arg("lixo")
-        .arg("20261218")
-        .output()
-        .expect("falha ao executar scripts/version-code.sh");
-    assert!(
-        !output.status.success(),
-        "versão inválida deve falhar (fail-fast)"
-    );
+    for invalida in ["lixo", "0.6.0-dev", "1.2", "0.6.0-dev.x"] {
+        let output = Command::new("bash")
+            .arg(&script)
+            .arg(invalida)
+            .output()
+            .expect("falha ao executar scripts/version-code.sh");
+        assert!(
+            !output.status.success(),
+            "versão inválida deve falhar (fail-fast): {invalida}"
+        );
+    }
 }
 
 #[test]
