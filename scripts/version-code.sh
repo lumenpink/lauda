@@ -2,34 +2,35 @@
 # ==============================================================================
 # Lauda — Derivação do versionCode Android a partir da versão canônica
 # ==============================================================================
-# Uso: version-code.sh <VERSAO_CANONICA> <DATA_HEAD_AAAAMMDD>
+# Uso: version-code.sh <VERSAO_CANONICA>
 #
-# Contrato (Ticket #233): versionCode = AAMMDD * 1000 + (NNN mod 1000),
-# onde NNN é o contador "-dev.NNN" da versão calculada pelo cccp (0 quando
-# a versão não carrega -dev) e AAMMDD é a data do commit HEAD que está
-# sendo compilado, recebida como AAAAMMDD (nunca o relógio solto da
-# máquina: a data vem do git). AAMMDD (6 dígitos) é o que cabe no teto
-# do Android: AAAAMMDD * 1000 estouraria 2.100.000.000.
+# Contrato (Ticket #296, gost#101): a derivação canônica da fábrica —
+# a mesma que o gate do Kombinat (kombinat#75) confere na entrega e
+# que o lacraia aplica no Gradle:
+#   -dev.<N>  -> N (o contador de commits da main, puro)
+#   X.Y.Z     -> X*10000 + Y*100 + Z (release limpa)
+#   resto     -> fail-fast (ERR_VERSION_CODE_FORMATO)
 #
-# A fórmula vence todos os códigos já publicados (262 do índice, 267
-# relatado no aparelho e ~26,1 milhões do antigo carimbo de data), é
-# monotônica entre merges e respeita o teto do Android (2.100.000.000).
+# A fórmula de data do #233 (AAMMDD*1000 + NNN mod 1000) foi
+# aposentada aqui: nenhuma entrega do Lauda passava no gate com ela
+# (ERR_APK_VERSION_CODE_MISMATCH, dispatch disp-d7d11bf6 de
+# 2026-12-24). Os códigos legados de ~26,1M que ela vencia não
+# constam do índice atual da Pratilera (entrada única do Lauda:
+# versionCode 316, vencido pelo contador atual).
 # ==============================================================================
 set -euo pipefail
 
 VERSION="${1:-}"
-HEAD_DATE="${2:-}"
 
-if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-dev\.([0-9]+))?(\+.*)?$ ]]; then
-    echo "ERR_VERSION_CODE_FORMATO: versão canônica inválida: '$VERSION'" >&2
-    exit 1
-fi
-DEV_NNN="${BASH_REMATCH[2]:-0}"
-
-if ! [[ "$HEAD_DATE" =~ ^[0-9]{8}$ ]]; then
-    echo "ERR_VERSION_CODE_DATA: data do HEAD inválida (esperado AAAAMMDD): '$HEAD_DATE'" >&2
-    exit 1
+if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.([0-9]+)(\+.*)?$ ]]; then
+    echo $((10#${BASH_REMATCH[1]}))
+    exit 0
 fi
 
-DATE6="${HEAD_DATE:2:6}"
-echo $((10#$DATE6 * 1000 + (10#$DEV_NNN % 1000)))
+if [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+    echo $((10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]}))
+    exit 0
+fi
+
+echo "ERR_VERSION_CODE_FORMATO: versão canônica inválida: '$VERSION'" >&2
+exit 1

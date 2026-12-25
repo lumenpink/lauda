@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Lauda — Teste da derivação do versionCode Android (Ticket #233)
+# Lauda — Teste da derivação do versionCode Android (Ticket #296)
 #
-# Contrato de scripts/version-code.sh:
-#   version-code.sh <VERSAO_CANONICA> <DATA_HEAD_AAAAMMDD>
-#   -> imprime AAMMDD * 1000 + (NNN mod 1000), onde NNN é o contador
-#      "-dev.NNN" da versão calculada pelo cccp (0 quando ausente).
-# O código precisa ser monotônico, maior que qualquer código já
-# publicado (262, 267 e os ~26,1 milhões do carimbo de data legado) e
-# menor que o teto do Android (2.100.000.000).
+# Contrato de scripts/version-code.sh (derivação canônica, gost#101):
+#   version-code.sh <VERSAO_CANONICA>
+#   -> -dev.<N> imprime N (o contador puro, sem data e sem mod);
+#      X.Y.Z limpo imprime X*10000 + Y*100 + Z;
+#      qualquer outra forma falha ruidosamente (fail-fast).
+# É esta a derivação que o gate do Kombinat (kombinat#75) confere na
+# entrega pra Pratilera. A fórmula de data do #233 (AAMMDD*1000 +
+# NNN mod 1000) foi aposentada no #296: nenhuma entrega passava no
+# gate com ela (ERR_APK_VERSION_CODE_MISMATCH).
+# O código precisa vencer o publicado no índice (316) e respeitar o
+# teto do Android (2.100.000.000).
 # ==============================================================================
 set -uo pipefail
 
@@ -42,25 +46,23 @@ if [ ! -x "$SCRIPT" ]; then
     exit 1
 fi
 
-echo "=== [TEST] Derivação do versionCode (Ticket #233) ==="
+echo "=== [TEST] Derivação do versionCode (Ticket #296) ==="
 
-# Caso canônico atual: dev.307 com HEAD em 2026-12-18
-check_eq "dev.307 @20261218" "261218307" "$("$SCRIPT" "0.6.0-dev.307+20261218.6422224" "20261218")"
+# Dev: o contador puro
+check_eq "dev.307" "307" "$("$SCRIPT" "0.6.0-dev.307+20261218.6422224")"
+check_eq "dev.262" "262" "$("$SCRIPT" "0.6.0-dev.262")"
 
-# Sem metadados de build
-check_eq "dev.262 @20261212" "261212262" "$("$SCRIPT" "0.6.0-dev.262" "20261212")"
+# NNN com 4 dígitos entra inteiro, sem mod
+check_eq "dev.1234" "1234" "$("$SCRIPT" "0.7.0-dev.1234+20270101.abcdef0")"
 
-# NNN com 4 dígitos entra pelo mod 1000, sem estourar a casa do dia
-check_eq "dev.1234 @20270101" "270101234" "$("$SCRIPT" "0.7.0-dev.1234+20270101.abcdef0" "20270101")"
+# Release limpa: X*10000 + Y*100 + Z
+check_eq "estável 0.6.0" "600" "$("$SCRIPT" "0.6.0")"
+check_eq "estável 0.7.2" "702" "$("$SCRIPT" "0.7.2")"
+check_eq "estável 1.0.0" "10000" "$("$SCRIPT" "1.0.0")"
 
-# Estável (sem -dev): NNN = 0
-check_eq "estável 0.6.0 @20270102" "270102000" "$("$SCRIPT" "0.6.0" "20270102")"
-
-# Vence todos os códigos já publicados
-CODE_NOVO="$("$SCRIPT" "0.6.0-dev.307+20261218.6422224" "20261218")"
-check_gt "novo > 267 (relatado no aparelho)" "$CODE_NOVO" "267"
-check_gt "novo > 262 (índice da Pratilera)" "$CODE_NOVO" "262"
-check_gt "novo > 26121519 (carimbo de data legado)" "$CODE_NOVO" "26121519"
+# Vence o publicado no índice da Pratilera
+CODE_NOVO="$("$SCRIPT" "0.6.0-dev.402+20261223.d2e9c7f")"
+check_gt "novo > 316 (índice da Pratilera)" "$CODE_NOVO" "316"
 
 # Teto do Android
 if [ "$CODE_NOVO" -lt 2100000000 ]; then
@@ -70,22 +72,20 @@ else
     FAILED=1
 fi
 
-# Monotonicidade: mesmo dia, NNN maior -> código maior
-A="$("$SCRIPT" "0.6.0-dev.307+20261218.6422224" "20261218")"
-B="$("$SCRIPT" "0.6.0-dev.308+20261218.aaaaaaa" "20261218")"
-check_gt "mesmo dia, dev seguinte" "$B" "$A"
+# Monotonicidade: dev seguinte, código maior
+A="$("$SCRIPT" "0.6.0-dev.402+20261223.d2e9c7f")"
+B="$("$SCRIPT" "0.6.0-dev.403+20261224.aaaaaaa")"
+check_gt "dev seguinte" "$B" "$A"
 
-# Monotonicidade: dia seguinte, mesmo com NNN menor (pós-tag), código maior
-C="$("$SCRIPT" "0.7.0-dev.1+20261219.bbbbbbb" "20261219")"
-check_gt "dia seguinte, dev.1" "$C" "$A"
-
-# Entrada inválida falha ruidosamente (fail-fast)
-if "$SCRIPT" "lixo" "20261218" >/dev/null 2>&1; then
-    echo "  [FAIL] versão inválida deveria falhar"
-    FAILED=1
-else
-    echo "  [PASS] versão inválida falha (fail-fast)"
-fi
+# Entradas inválidas falham ruidosamente (fail-fast)
+for V in "lixo" "0.6.0-dev" "1.2" "0.6.0-dev.x"; do
+    if "$SCRIPT" "$V" >/dev/null 2>&1; then
+        echo "  [FAIL] versão inválida deveria falhar: $V"
+        FAILED=1
+    else
+        echo "  [PASS] versão inválida falha (fail-fast): $V"
+    fi
+done
 
 if [ "$FAILED" -ne 0 ]; then
     echo "❌ [RED] Derivação do versionCode reprovada."
