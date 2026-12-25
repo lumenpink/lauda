@@ -1,8 +1,8 @@
 {
-  "version": "0.6.0-dev.404+20261224.baf0f3e",
+  "version": "0.6.0-dev.409+20261225.e34e393",
   "min_compatible_version": "0.1.0",
   "apk_url": "https://lauda.2lp.in/lauda-nightly.apk",
   "package_id": "in.twolp.lauda",
-  "release_notes": "Build do Lauda Smolclient (0.6.0-dev.404+20261224.baf0f3e).",
-  "published_at": "2026-12-25T02:49:00Z"
+  "release_notes": "Build do Lauda Smolclient (0.6.0-dev.409+20261225.e34e393).",
+  "published_at": "2026-12-25T04:58:17Z"
 }
