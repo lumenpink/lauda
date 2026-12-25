@@ -17,6 +17,14 @@
 //! 2. `scripts/version-code.sh` deriva o versionCode Android da versão
 //!    calculada pelo cccp de forma monotônica e acima de todos os
 //!    códigos já publicados.
+//!
+//! Desde o #290 (guarda de versão fantasma, gossnab#135) o encadeamento
+//! mudou: o `version-bump` NÃO depende mais só do job de testes — ele
+//! espera a entrega (`needs: [deploy-banca]`), pra versão nunca mais
+//! andar sem artefato publicado. O portão de testes continua valendo
+//! por transitividade: o `deploy-banca` precisa de
+//! `[test, deploy-web, deploy-apk, deploy-server]`. Os dois elos são
+//! travados neste contrato.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -34,19 +42,20 @@ fn workflow_text() -> String {
         .unwrap_or_else(|e| panic!("workflow ilegível em {}: {e}", path.display()))
 }
 
-/// Extrai a seção do job `version-bump:` (jobs têm indentação de 2
-/// espaços; a seção vai até o próximo job no mesmo nível).
-fn version_bump_section(workflow: &str) -> String {
+/// Extrai a seção de um job (jobs têm indentação de 2 espaços; a
+/// seção vai até o próximo job no mesmo nível).
+fn job_section(workflow: &str, job_name: &str) -> String {
+    let header = format!("  {job_name}:");
     let mut in_job = false;
     let mut section = String::new();
     for line in workflow.lines() {
-        if line.starts_with("  version-bump:") {
+        if line.starts_with(&header) {
             in_job = true;
         } else if in_job
             && line.starts_with("  ")
             && !line.starts_with("   ")
             && line.trim_end().ends_with(':')
-            && !line.starts_with("  version-bump:")
+            && !line.starts_with(&header)
         {
             break;
         }
@@ -58,6 +67,10 @@ fn version_bump_section(workflow: &str) -> String {
     section
 }
 
+fn version_bump_section(workflow: &str) -> String {
+    job_section(workflow, "version-bump")
+}
+
 #[test]
 fn workflow_tem_job_version_bump_com_contrato_completo() {
     let workflow = workflow_text();
@@ -67,7 +80,9 @@ fn workflow_tem_job_version_bump_com_contrato_completo() {
         "job version-bump ausente em .github/workflows/ci.yml"
     );
     for needle in [
-        "needs: [test]",
+        // Desde o #290 o bump espera a entrega, não só os testes:
+        // versão sem artefato publicado é versão fantasma.
+        "needs: [deploy-banca]",
         "github.ref == 'refs/heads/main'",
         "gost-ci-wasm",
         "fetch-depth: 0",
@@ -201,5 +216,22 @@ fn version_code_rejeita_versao_invalida() {
     assert!(
         !output.status.success(),
         "versão inválida deve falhar (fail-fast)"
+    );
+}
+
+#[test]
+fn workflow_deploy_banca_exige_testes_e_todas_as_entregas() {
+    // O elo transitivo do #290: se o deploy-banca afrouxar o `needs`,
+    // o version-bump volta a poder andar sem teste verde ou sem
+    // alguma das entregas — e a versão fantasma volta junto.
+    let workflow = workflow_text();
+    let job = job_section(&workflow, "deploy-banca");
+    assert!(
+        !job.is_empty(),
+        "job deploy-banca ausente em .github/workflows/ci.yml"
+    );
+    assert!(
+        job.contains("needs: [test, deploy-web, deploy-apk, deploy-server]"),
+        "job deploy-banca sem o needs completo: [test, deploy-web, deploy-apk, deploy-server]"
     );
 }
