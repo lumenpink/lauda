@@ -5,7 +5,7 @@
 use std::str::FromStr;
 
 use cochicho_core::sessao::{
-    Conversa, CorpoMensagem, DispositivoInfo, EstadoConfianca, EstadoConexao, MensagemConversa,
+    Conversa, CorpoMensagem, DispositivoInfo, EstadoConexao, EstadoConfianca, MensagemConversa,
 };
 use cochicho_ui::{
     BackendCochicho, Cochicho, ConfigCochicho, ErroEndpoint, InstantaneaCochicho,
@@ -38,7 +38,10 @@ fn descoberta_quando_nao_ha_explicito() {
 
 #[test]
 fn sem_nenhum_dos_dois_e_erro_nomeado() {
-    assert_eq!(resolver_endpoint(None, None), Err(ErroEndpoint::SemEndpoint));
+    assert_eq!(
+        resolver_endpoint(None, None),
+        Err(ErroEndpoint::SemEndpoint)
+    );
 }
 
 #[test]

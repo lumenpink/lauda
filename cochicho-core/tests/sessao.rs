@@ -4,27 +4,20 @@
 
 use std::future::Future;
 use std::str::FromStr;
-use std::task::{Context, Poll, Wake};
-use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
 
+use cochicho_core::SessaoMemoria;
 use cochicho_core::sessao::{
-    Conversa, CorpoMensagem, DispositivoInfo, ErroSessao, EstadoConfianca, EstadoConexao,
+    Conversa, CorpoMensagem, DispositivoInfo, ErroSessao, EstadoConexao, EstadoConfianca,
     MensagemConversa, PortaSessao,
 };
-use cochicho_core::SessaoMemoria;
 use jid::BareJid;
-
-struct Acordador;
-
-impl Wake for Acordador {
-    fn wake(self: Arc<Self>) {}
-}
 
 /// `block_on` mínimo, no molde do harness do transporte: o dublê
 /// conclui na hora, sem runtime.
 fn executar<F: Future>(fut: F) -> F::Output {
-    let waker = Arc::new(Acordador).into();
-    let mut ctx = Context::from_waker(&waker);
+    let waker = Waker::noop();
+    let mut ctx = Context::from_waker(waker);
     let mut fut = Box::pin(fut);
     for _ in 0..10_000 {
         if let Poll::Ready(v) = fut.as_mut().poll(&mut ctx) {
@@ -96,8 +89,7 @@ fn abrir_enviar_e_receber_no_fio() {
     executar(s.abrir()).expect("abrir");
     assert_eq!(s.estado_conexao(), EstadoConexao::Conectado);
 
-    let enviada = executar(s.enviar_texto(&jid("lab@lumen.pink"), "chegou sim"))
-        .expect("enviar");
+    let enviada = executar(s.enviar_texto(&jid("lab@lumen.pink"), "chegou sim")).expect("enviar");
     assert!(enviada.propria);
     assert_eq!(enviada.corpo, CorpoMensagem::Texto("chegou sim".to_owned()));
     assert_eq!(
@@ -140,20 +132,12 @@ fn dispositivos_e_confianca_pela_porta() {
     assert_eq!(do_par.len(), 1);
     assert_eq!(do_par[0].confianca, EstadoConfianca::NaoVerificado);
 
-    executar(s.marcar_confianca(
-        &jid("lab@lumen.pink"),
-        4326,
-        EstadoConfianca::Verificado,
-    ))
-    .expect("verificar");
+    executar(s.marcar_confianca(&jid("lab@lumen.pink"), 4326, EstadoConfianca::Verificado))
+        .expect("verificar");
     let do_par = executar(s.dispositivos(&jid("lab@lumen.pink"))).expect("devices");
     assert_eq!(do_par[0].confianca, EstadoConfianca::Verificado);
 
-    let r = executar(s.marcar_confianca(
-        &jid("lab@lumen.pink"),
-        9999,
-        EstadoConfianca::Revogado,
-    ));
+    let r = executar(s.marcar_confianca(&jid("lab@lumen.pink"), 9999, EstadoConfianca::Revogado));
     assert_eq!(r, Err(ErroSessao::DispositivoInexistente(9999)));
 
     let proprios = executar(s.dispositivos(&jid("hi@lumen.pink"))).expect("próprios");

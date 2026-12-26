@@ -165,10 +165,7 @@ pub trait PortaSessao {
     /// Lê as mensagens de uma conversa (e a marca como lida). Pedir
     /// mais histórico é assunto da implementação (MAM no direto, a
     /// superfície equivalente no Sereno).
-    async fn mensagens(
-        &mut self,
-        conversa: &BareJid,
-    ) -> Result<Vec<MensagemConversa>, ErroSessao>;
+    async fn mensagens(&mut self, conversa: &BareJid) -> Result<Vec<MensagemConversa>, ErroSessao>;
 
     /// Envia texto pra uma conversa. A cifra é problema do modo:
     /// a chamada é a mesma nos dois.
@@ -180,10 +177,7 @@ pub trait PortaSessao {
 
     /// Lista os devices conhecidos de uma conta (a própria ou um
     /// contato), com fingerprint e confiança.
-    async fn dispositivos(
-        &mut self,
-        jid: &BareJid,
-    ) -> Result<Vec<DispositivoInfo>, ErroSessao>;
+    async fn dispositivos(&mut self, jid: &BareJid) -> Result<Vec<DispositivoInfo>, ErroSessao>;
 
     /// Marca a confiança de um device (verificar ou revogar, e o
     /// caminho de volta).

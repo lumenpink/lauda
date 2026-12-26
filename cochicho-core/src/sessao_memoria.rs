@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use jid::BareJid;
 
 use crate::sessao::{
-    Conversa, CorpoMensagem, DispositivoInfo, ErroSessao, EstadoConfianca, EstadoConexao,
+    Conversa, CorpoMensagem, DispositivoInfo, ErroSessao, EstadoConexao, EstadoConfianca,
     MensagemConversa, PortaSessao,
 };
 
@@ -55,7 +55,8 @@ impl SessaoMemoria {
         if conversa.ultima.is_none() {
             conversa.ultima = mensagens.last().cloned();
         }
-        self.conversas.insert(conversa.id.clone(), (conversa, mensagens));
+        self.conversas
+            .insert(conversa.id.clone(), (conversa, mensagens));
     }
 
     /// Semeia um device conhecido (próprio ou de contato).
@@ -221,10 +222,7 @@ impl PortaSessao for SessaoMemoria {
         Ok(self.conversas_sync())
     }
 
-    async fn mensagens(
-        &mut self,
-        conversa: &BareJid,
-    ) -> Result<Vec<MensagemConversa>, ErroSessao> {
+    async fn mensagens(&mut self, conversa: &BareJid) -> Result<Vec<MensagemConversa>, ErroSessao> {
         self.exigir_aberta()?;
         let (c, mensagens) = self
             .conversas
@@ -261,10 +259,7 @@ impl PortaSessao for SessaoMemoria {
         Ok(mensagem)
     }
 
-    async fn dispositivos(
-        &mut self,
-        jid: &BareJid,
-    ) -> Result<Vec<DispositivoInfo>, ErroSessao> {
+    async fn dispositivos(&mut self, jid: &BareJid) -> Result<Vec<DispositivoInfo>, ErroSessao> {
         self.exigir_aberta()?;
         Ok(self.dispositivos_sync(jid))
     }

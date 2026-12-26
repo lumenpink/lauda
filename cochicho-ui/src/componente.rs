@@ -11,14 +11,12 @@
 use std::collections::HashMap;
 
 use cochicho_core::sessao::{
-    CorpoMensagem, DispositivoInfo, EstadoConfianca, EstadoConexao, MensagemConversa,
+    CorpoMensagem, DispositivoInfo, EstadoConexao, EstadoConfianca, MensagemConversa,
 };
 use dioxus::prelude::*;
 use jid::BareJid;
 
-use crate::{
-    ConfigCochicho, InstantaneaCochicho, formatar_fingerprint, texto_modelo_confianca,
-};
+use crate::{ConfigCochicho, InstantaneaCochicho, formatar_fingerprint, texto_modelo_confianca};
 
 /// A folha de estilo do componente: grade lista × fio no desktop e
 /// uma coluna só no celular, sem estouro horizontal. O tema do
