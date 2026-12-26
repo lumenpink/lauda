@@ -6,8 +6,8 @@ use cochicho_cascas::injecao::{ErroInjecao, FormaCredencial, validar_injecao};
 
 #[test]
 fn sessao_injetada_com_segredo() {
-    let credencial = validar_injecao(r#"{"jid":"hi@lumen.pink","segredo":"s3gr3do"}"#)
-        .expect("injeção válida");
+    let credencial =
+        validar_injecao(r#"{"jid":"hi@lumen.pink","segredo":"s3gr3do"}"#).expect("injeção válida");
     assert_eq!(credencial.forma, FormaCredencial::SessaoInjetada);
     assert_eq!(
         credencial.jid.as_ref().map(ToString::to_string),
@@ -28,8 +28,7 @@ fn sessao_injetada_com_token_de_sessao() {
 
 #[test]
 fn token_oidc_dispensa_jid() {
-    let credencial =
-        validar_injecao(r#"{"token_oidc":"eyJhbGciOi"}"#).expect("injeção válida");
+    let credencial = validar_injecao(r#"{"token_oidc":"eyJhbGciOi"}"#).expect("injeção válida");
     assert_eq!(credencial.forma, FormaCredencial::TokenOidc);
     assert_eq!(credencial.jid, None);
     assert_eq!(credencial.token.as_deref(), Some("eyJhbGciOi"));
@@ -67,19 +66,17 @@ fn segredo_sem_jid_e_erro_nomeado() {
 
 #[test]
 fn duas_formas_juntas_sao_ambiguidade() {
-    let erro = validar_injecao(
-        r#"{"jid":"hi@lumen.pink","segredo":"s3gr3do","token_oidc":"eyJhbGciOi"}"#,
-    )
-    .unwrap_err();
+    let erro =
+        validar_injecao(r#"{"jid":"hi@lumen.pink","segredo":"s3gr3do","token_oidc":"eyJhbGciOi"}"#)
+            .unwrap_err();
     assert_eq!(erro, ErroInjecao::Ambigua);
     assert_eq!(erro.to_string(), "injecao-ambigua");
 
     // Segredo e token de sessão juntos também são duas
     // credenciais: a injeção é uma forma só.
-    let erro = validar_injecao(
-        r#"{"jid":"hi@lumen.pink","segredo":"s3gr3do","token_sessao":"tk-1"}"#,
-    )
-    .unwrap_err();
+    let erro =
+        validar_injecao(r#"{"jid":"hi@lumen.pink","segredo":"s3gr3do","token_sessao":"tk-1"}"#)
+            .unwrap_err();
     assert_eq!(erro, ErroInjecao::Ambigua);
 }
 

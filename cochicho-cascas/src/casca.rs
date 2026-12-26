@@ -119,8 +119,9 @@ impl Casca {
             // parte.
             Casca::EmbutidoIframe => match contexto {
                 ContextoIframe::PrimeiraParte => PromessaDevice::UmDevice,
-                ContextoIframe::TerceiroSemConcessao
-                | ContextoIframe::TerceiroComConcessao => PromessaDevice::UmDevicePorAnfitriao,
+                ContextoIframe::TerceiroSemConcessao | ContextoIframe::TerceiroComConcessao => {
+                    PromessaDevice::UmDevicePorAnfitriao
+                }
             },
         }
     }

@@ -103,10 +103,14 @@ pub fn validar_injecao(json: &str) -> Result<CredencialPronta, ErroInjecao> {
 
     // A injeção é uma forma só: duas credenciais no mesmo corpo
     // é ambiguidade do anfitrião, não escolha da casca.
-    let formas_presentes = [segredo.is_some(), token_sessao.is_some(), token_oidc.is_some()]
-        .into_iter()
-        .filter(|presente| *presente)
-        .count();
+    let formas_presentes = [
+        segredo.is_some(),
+        token_sessao.is_some(),
+        token_oidc.is_some(),
+    ]
+    .into_iter()
+    .filter(|presente| *presente)
+    .count();
     if formas_presentes > 1 {
         return Err(ErroInjecao::Ambigua);
     }
@@ -126,7 +130,9 @@ pub fn validar_injecao(json: &str) -> Result<CredencialPronta, ErroInjecao> {
         // §11.1: sessão injetada é JID + segredo/token — sem
         // JID, não há sessão pra injetar.
         let jid = jid.ok_or(ErroInjecao::SemJid)?;
-        let jid = jid.parse::<BareJid>().map_err(|_| ErroInjecao::JidInvalido)?;
+        let jid = jid
+            .parse::<BareJid>()
+            .map_err(|_| ErroInjecao::JidInvalido)?;
         return Ok(CredencialPronta {
             forma: FormaCredencial::SessaoInjetada,
             jid: Some(jid),

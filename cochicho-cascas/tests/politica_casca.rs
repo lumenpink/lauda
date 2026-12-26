@@ -134,19 +134,15 @@ fn texto_de_confianca_diz_o_modo_sem_esconder() {
 fn declaracao_de_armazenamento_nomeia_a_particao() {
     // Iframe sem concessão: a declaração diz que o device é
     // separado por site — ninguém promete "um device só".
-    let particionado = declaracao_armazenamento(
-        Casca::EmbutidoIframe,
-        ContextoIframe::TerceiroSemConcessao,
-    );
+    let particionado =
+        declaracao_armazenamento(Casca::EmbutidoIframe, ContextoIframe::TerceiroSemConcessao);
     assert!(particionado.contains("por site"), "{particionado}");
     assert!(particionado.contains("separado"), "{particionado}");
 
     // Com concessão, a declaração continua sendo a da partição:
     // o estudo mediu que a concessão não funde os devices.
-    let concedido = declaracao_armazenamento(
-        Casca::EmbutidoIframe,
-        ContextoIframe::TerceiroComConcessao,
-    );
+    let concedido =
+        declaracao_armazenamento(Casca::EmbutidoIframe, ContextoIframe::TerceiroComConcessao);
     assert!(concedido.contains("por site"), "{concedido}");
     assert!(concedido.contains("separado"), "{concedido}");
 
@@ -159,9 +155,6 @@ fn declaracao_de_armazenamento_nomeia_a_particao() {
     assert!(autonoma.contains("origem do Cochicho"), "{autonoma}");
 
     // In-page: o armazenamento é na casa do anfitrião.
-    let in_page = declaracao_armazenamento(
-        Casca::EmbutidoInPage,
-        ContextoIframe::PrimeiraParte,
-    );
+    let in_page = declaracao_armazenamento(Casca::EmbutidoInPage, ContextoIframe::PrimeiraParte);
     assert!(in_page.contains("anfitrião"), "{in_page}");
 }

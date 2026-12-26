@@ -37,10 +37,7 @@ fn abrir_conversa_do_anfitriao_e_aceito() {
 #[test]
 fn tipo_desconhecido_e_erro_nomeado() {
     let erro = analisar_mensagem_anfitriao(r#"{"tipo":"espionar"}"#).unwrap_err();
-    assert_eq!(
-        erro,
-        ErroProtocolo::TipoDesconhecido("espionar".to_owned())
-    );
+    assert_eq!(erro, ErroProtocolo::TipoDesconhecido("espionar".to_owned()));
     assert_eq!(erro.to_string(), "mensagem-tipo-desconhecido");
 }
 
@@ -89,14 +86,15 @@ fn mensagens_do_anfitriao_serializam_e_voltam() {
         escuro: true,
     };
     let fio = serializar_mensagem_anfitriao(&tema);
-    assert_eq!(analisar_mensagem_anfitriao(&fio).expect("tema válido"), tema);
+    assert_eq!(
+        analisar_mensagem_anfitriao(&fio).expect("tema válido"),
+        tema
+    );
 }
 
 #[test]
 fn origem_e_conferida_por_igualdade_exata() {
-    assert!(
-        conferir_origem("https://cochicho.2lp.in", "https://cochicho.2lp.in").is_ok()
-    );
+    assert!(conferir_origem("https://cochicho.2lp.in", "https://cochicho.2lp.in").is_ok());
     let erro = conferir_origem("https://cochicho.2lp.in", "https://evil.exemplo").unwrap_err();
     assert_eq!(erro, ErroProtocolo::OrigemDivergente);
     assert_eq!(erro.to_string(), "origem-divergente");

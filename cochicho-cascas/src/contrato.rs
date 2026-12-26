@@ -21,8 +21,7 @@ pub const ID_ELEMENTO: &str = "cochicho";
 /// A chamada de montagem, na forma exata que as embalagens
 /// executam: monta o componente no elemento padrão, com a
 /// configuração que a casca montou (spec de desenho, §3.2).
-pub const CHAMADA_MONTAGEM: &str =
-    "Cochicho.montar(document.getElementById('cochicho'), config)";
+pub const CHAMADA_MONTAGEM: &str = "Cochicho.montar(document.getElementById('cochicho'), config)";
 
 /// O objeto global do carregador in-page (o que o anfitrião
 /// inclui e chama; por dentro, ele executa a
