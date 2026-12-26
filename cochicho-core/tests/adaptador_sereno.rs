@@ -642,6 +642,22 @@ fn revogar_sessoes_da_casca_derruba_as_outras() {
         matches!(&erro, ErroSereno::Api(e) if e.codigo == CodigoErro::SessaoInvalida),
         "{erro}"
     );
+    // E quem revogou a **própria** casca também esquece a sessão
+    // local: o token dela morreu junto.
+    assert!(
+        cliente_a.sessao().is_none(),
+        "revogar a própria casca esquece a sessão local"
+    );
+}
+
+#[test]
+fn revogar_outra_casca_preserva_a_sessao_local() {
+    let (_api, mut cliente) = montar_lauda();
+    emitir_lauda(&mut cliente);
+    // Revogar a casca embutido não toca na sessão lauda deste cliente.
+    executar(cliente.revogar_sessoes_da_casca(Casca::Embutido)).expect("revogar outra casca");
+    assert!(cliente.sessao().is_some());
+    executar(cliente.conversas()).expect("a sessão local segue viva");
 }
 
 #[test]
@@ -862,4 +878,89 @@ fn parser_descarta_frame_sem_dados_e_incompleto() {
     let eventos = analisador.empurrar("cial\"}\n\n");
     assert_eq!(eventos.len(), 1);
     assert_eq!(eventos[0].dados, "{\"parcial\"}");
+}
+
+// ---------------------------------------------------------------------------
+// Endurecimento da ph7: os sobreviventes da primeira rodada de
+// mutação (27 missed em 230) viram casos nomeados aqui.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn instante_unix_nas_fronteiras() {
+    // Fronteiras válidas de hora/minuto/segundo (o `>=` no lugar do
+    // `>` rejeitaria o próprio limite).
+    assert_eq!(instante_unix("2026-12-25T23:59:59Z"), Some(1_798_243_199));
+    // Mês de 30 dias no último dia (o braço 4|6|9|11 de dias_no_mes).
+    assert_eq!(instante_unix("2026-04-30T00:00:00Z"), Some(1_777_507_200));
+    // Regra de século do bissexto: 1900 não é, 2000 é.
+    assert_eq!(instante_unix("1900-02-29T00:00:00Z"), None);
+    assert_eq!(instante_unix("2000-02-29T00:00:00Z"), Some(951_782_400));
+    // Ano zero: exercita o ramo de era negativa do days_from_civil.
+    assert_eq!(instante_unix("0000-01-01T00:00:00Z"), Some(-62_167_219_200));
+    // Dia zero não existe, em mês válido.
+    assert_eq!(instante_unix("2026-12-00T10:03:00Z"), None);
+    // Cada separador quebrado sozinho recusa.
+    for texto in [
+        "2026/12-25T10:03:00Z",
+        "2026-12/25T10:03:00Z",
+        "2026-12-25T10-03:00Z",
+        "2026-12-25T10:03-00Z",
+    ] {
+        assert_eq!(instante_unix(texto), None, "{texto}");
+    }
+    // Lixo depois do Z recusa (a guarda de fim de texto).
+    assert_eq!(instante_unix("2026-12-25T10:03:00ZZ"), None);
+    assert_eq!(instante_unix("2026-12-25T10:03:00Z9"), None);
+}
+
+#[test]
+fn instante_unix_fusos_nas_fronteiras() {
+    // Deslocamento com minutos: pega a aritmética hh*3600 + mm*60
+    // inteira (com mm = 0 os mutantes se escondiam).
+    assert_eq!(instante_unix("2026-12-25T10:03:00+05:30"), Some(1_798_173_180));
+    assert_eq!(instante_unix("2026-12-25T06:33:00-03:30"), Some(1_798_192_980));
+    // Fronteiras válidas do deslocamento.
+    assert_eq!(instante_unix("2026-12-25T10:03:00+23:59"), Some(1_798_106_640));
+    assert_eq!(instante_unix("2026-12-25T10:03:00+00:59"), Some(1_798_189_440));
+    // Fora da faixa e fora da forma.
+    for texto in [
+        "2026-12-25T10:03:00+24:00",
+        "2026-12-25T10:03:00+02:60",
+        "2026-12-25T10:03:00+02-00",
+        "2026-12-25T10:03:00+0200",
+        "2026-12-25T10:03:00+02:0",
+    ] {
+        assert_eq!(instante_unix(texto), None, "{texto}");
+    }
+    // Fração seguida de fuso: o cursor depois da fração é onde o
+    // sinal mora (mutante lia o `:` três casas antes).
+    assert_eq!(instante_unix("2026-12-25T10:03:00.5+02:00"), Some(1_798_185_780));
+}
+
+#[test]
+fn parser_ignora_id_com_nul() {
+    // A regra do SSE: `id` com NUL é ignorado inteiro — o frame sai
+    // sem cursor, não com o cursor envenenado.
+    let mut analisador = AnalisadorSse::new();
+    let frames = analisador.empurrar("id: ev\u{0}1\ndata: x\n\n");
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].id, None);
+    assert_eq!(frames[0].dados, "x");
+}
+
+#[test]
+fn fechar_eventos_encerra_o_fluxo() {
+    let (api, mut cliente) = montar_lauda();
+    // Dois eventos no histórico: o segundo é o que um fechar
+    // desligado entregaria por engano.
+    api.semear_evento("dispositivos.mudanca", json!({"jid": JID_ANA}));
+    api.semear_evento("dispositivos.mudanca", json!({"jid": JID_BETO}));
+    emitir_lauda(&mut cliente);
+    executar(cliente.abrir_eventos()).expect("abrir o fluxo");
+    let _primeiro = executar(cliente.proximo_evento()).expect("o primeiro evento");
+    executar(cliente.fechar_eventos());
+    // Fechado de verdade: o próximo evento é o canal fechado, não
+    // o segundo evento da fila.
+    let erro = executar(cliente.proximo_evento()).unwrap_err();
+    assert!(matches!(erro, ErroSereno::Transporte(ErroHttp::CanalFechado)), "{erro:?}");
 }
