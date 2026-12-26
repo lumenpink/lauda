@@ -22,7 +22,12 @@ pub struct ConfigPwa {
 impl ConfigPwa {
     /// A configuração padrão da casca autônoma.
     pub fn padrao() -> Self {
-        unimplemented!()
+        Self {
+            nome: "Cochicho".to_owned(),
+            nome_curto: "Cochicho".to_owned(),
+            fundo: "#f4efe6".to_owned(),
+            tema: "#14161a".to_owned(),
+        }
     }
 }
 
@@ -49,6 +54,18 @@ pub const ESQUELETO: &[&str] = &[
 /// `start_url` e `scope` na raiz da origem do Cochicho,
 /// `display: standalone`, ícones declarados.
 pub fn manifesto(config: &ConfigPwa) -> String {
-    let _ = config;
-    unimplemented!()
+    let valor = serde_json::json!({
+        "name": config.nome,
+        "short_name": config.nome_curto,
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": config.fundo,
+        "theme_color": config.tema,
+        "icons": [
+            {"src": "/icones/cochicho-192.png", "sizes": "192x192", "type": "image/png"},
+            {"src": "/icones/cochicho-512.png", "sizes": "512x512", "type": "image/png"},
+        ],
+    });
+    serde_json::to_string_pretty(&valor).expect("o manifesto é sempre serializável")
 }

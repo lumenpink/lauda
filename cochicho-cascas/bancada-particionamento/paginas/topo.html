@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>origem do Cochicho em primeira parte</title>
+</head>
+<body>
+<p id="estado">página de topo carregando…</p>
+<script>
+  // A mesma sonda da sonda.html, mas em janela de primeira
+  // parte: é contra esta leitura que a partição se revela — o
+  // que o iframe gravou aparece aqui ou não aparece.
+  const DB = "cochicho-bancada";
+  const LOJA = "kv";
+
+  function abrirDb() {
+    return new Promise((resolve, reject) => {
+      const pedido = indexedDB.open(DB, 1);
+      pedido.onupgradeneeded = () => pedido.result.createObjectStore(LOJA);
+      pedido.onsuccess = () => resolve(pedido.result);
+      pedido.onerror = () => reject(pedido.error);
+    });
+  }
+
+  async function escrever(chave, valor) {
+    const db = await abrirDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(LOJA, "readwrite");
+      tx.objectStore(LOJA).put(valor, chave);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function ler(chave) {
+    const db = await abrirDb();
+    return new Promise((resolve, reject) => {
+      const pedido = db.transaction(LOJA, "readonly").objectStore(LOJA).get(chave);
+      pedido.onsuccess = () => resolve(pedido.result === undefined ? null : pedido.result);
+      pedido.onerror = () => reject(pedido.error);
+    });
+  }
+
+  window.__sonda = { escrever, ler };
+  document.getElementById("estado").textContent = "página de topo pronta";
+</script>
+</body>
+</html>

@@ -39,11 +39,12 @@ fn armazenamento_persistente_tem_momento_por_casca() {
         Casca::Autonoma.politica_armazenamento(),
         PoliticaArmazenamento::PedirNaAbertura
     );
-    // Iframe: pedir antes da concessão grava a promessa na
-    // partição, não na origem — pede depois.
+    // Iframe: o estudo mediu que a concessão não troca o
+    // balde do IndexedDB — o device vive na partição desde a
+    // abertura, e é sobre ela que o pedido faz sentido.
     assert_eq!(
         Casca::EmbutidoIframe.politica_armazenamento(),
-        PoliticaArmazenamento::PedirAposConcessao
+        PoliticaArmazenamento::PedirNaAbertura
     );
     // In-page: a origem é do anfitrião; a casca não pede.
     assert_eq!(
@@ -82,8 +83,11 @@ fn promessa_in_page_e_um_device_por_anfitriao() {
 
 #[test]
 fn promessa_iframe_segue_o_contexto_medido() {
-    // O veredito do estudo: particionado por padrão (um device
-    // por site anfitrião); a concessão SAA devolve a origem.
+    // O veredito do estudo (bancada do #273, Chromium): o
+    // IndexedDB do iframe de terceiro é particionado por site
+    // anfitrião, e a concessão da Storage Access API NÃO troca
+    // o balde — ela concede cookies, não a origem. Um device só
+    // vale em primeira parte.
     assert_eq!(
         Casca::EmbutidoIframe.promessa_device(ContextoIframe::PrimeiraParte),
         PromessaDevice::UmDevice
@@ -94,7 +98,7 @@ fn promessa_iframe_segue_o_contexto_medido() {
     );
     assert_eq!(
         Casca::EmbutidoIframe.promessa_device(ContextoIframe::TerceiroComConcessao),
-        PromessaDevice::UmDevice
+        PromessaDevice::UmDevicePorAnfitriao
     );
 }
 
@@ -137,12 +141,17 @@ fn declaracao_de_armazenamento_nomeia_a_particao() {
     assert!(particionado.contains("por site"), "{particionado}");
     assert!(particionado.contains("separado"), "{particionado}");
 
-    // Com concessão (ou primeira parte), a declaração é a da
-    // origem.
-    let origem = declaracao_armazenamento(
+    // Com concessão, a declaração continua sendo a da partição:
+    // o estudo mediu que a concessão não funde os devices.
+    let concedido = declaracao_armazenamento(
         Casca::EmbutidoIframe,
         ContextoIframe::TerceiroComConcessao,
     );
+    assert!(concedido.contains("por site"), "{concedido}");
+    assert!(concedido.contains("separado"), "{concedido}");
+
+    // Em primeira parte, a declaração é a da origem.
+    let origem = declaracao_armazenamento(Casca::EmbutidoIframe, ContextoIframe::PrimeiraParte);
     assert!(origem.contains("origem do Cochicho"), "{origem}");
 
     // Autônoma: a declaração é a da origem, sempre.

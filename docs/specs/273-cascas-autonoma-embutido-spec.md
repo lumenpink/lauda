@@ -68,19 +68,23 @@ função pura e testada:
   injetada ou o login lembrado, como a casca declarar; embutido
   (os dois modos) — **não persistir** por padrão: em origem de
   terceiro, credencial gravada é credencial entregue.
-- **Persistência de armazenamento** (§8.3): autônoma pede
-  `navigator.storage.persist()`; iframe pede **só depois** da
-  concessão da Storage Access API (pedir antes grava a promessa
-  na partição, não na origem — consequência do estudo, decisão
-  6); in-page não pede (a origem é do anfitrião; quem decide é
+- **Persistência de armazenamento** (§8.3): autônoma e iframe
+  pedem `navigator.storage.persist()` na abertura — no iframe,
+  sobre a partição onde o device de fato vive (o estudo mediu
+  que a concessão não troca o balde; pedir "depois da
+  concessão" era a hipótese pré-estudo e caiu com ela);
+  in-page não pede (a origem é do anfitrião; quem decide é
   ele).
 - **Promessa de device** (§9, com o veredito do estudo):
   autônoma — um device, na origem do Cochicho; in-page — um
   device **por site anfitrião**, na casa dele; iframe — um
-  device **por site anfitrião** por padrão (partição medida), um
-  device só **após** a concessão SAA, e a declaração que a casca
-  mostra sai desta função, pra nenhuma superfície prometer o que
-  a plataforma não entrega.
+  device **por site anfitrião** em qualquer contexto de
+  terceiro, **com ou sem concessão** (o estudo mediu que a
+  concessão da Storage Access API não troca o balde do
+  IndexedDB — ela concede cookies, não a origem; um device só
+  vale em primeira parte), e a declaração que a casca mostra
+  sai desta função, pra nenhuma superfície prometer o que a
+  plataforma não entrega.
 - **Texto de confiança** (§10) por casca × modo (direto/Sereno):
   a frase que a superfície pode mostrar sem mentir — incluindo o
   aviso do in-page em terceiro (o JS do anfitrião alcança texto
@@ -125,11 +129,16 @@ confiança), que é superfície da casca, não do componente.
 
 - `iframe.html`: a página servida da **origem do Cochicho** que o
   terceiro embute — login e device vivem nela; o anfitrião ganha
-  a janela, não as chaves (§9). Na abertura em contexto de
-  terceiro, ela segue o fluxo do estudo (decisão 6): consulta
-  `hasStorageAccess()`, e no primeiro gesto da usuária oferece a
-  concessão via `requestStorageAccess()`; o resultado escolhe a
-  promessa de device exibida (decisão 2).
+  a janela, não as chaves (§9). A declaração de armazenamento
+  sai do **contexto** (embutido × janela de topo), nunca de
+  `hasStorageAccess()` — o estudo mediu que essa API responde
+  pelo acesso a cookies e **não enxerga** a partição do
+  IndexedDB (decisão 6). A concessão via
+  `requestStorageAccess()` continua oferecida no gesto da
+  usuária, pelo que ela de fato entrega — continuidade da
+  sessão neste site — e a página diz que o device continua
+  separado por site, em vez de prometer a fusão que a
+  plataforma não faz.
 - **Integração com a página só via `postMessage`** (§9, [M]):
   do anfitrião pra casca — `tema` (rótulo + escuro) e
   `abrir-conversa` (JID bare); da casca pro anfitrião — `pronto`
@@ -171,6 +180,24 @@ Bancada em `cochicho-cascas/bancada-particionamento/`:
   (no Chromium) — a decisão que os dados sustentam, nomeada:
   o que a casca iframe promete por padrão, o que ela promete
   após a concessão, e o que ela **recusa** prometer.
+
+**Veredito medido nesta rodada** (Chromium 161, `RESULTADO.md`
+da bancada): o IndexedDB do iframe de terceiro é particionado
+por (site anfitrião × origem) — a escrita do iframe não
+aparece em primeira parte nem no iframe de um segundo
+anfitrião; a partição é autoconsistente (o iframe lê o que
+gravou). A concessão da Storage Access API, pedida no gesto e
+concedida, **não troca o balde do IndexedDB**: depois da
+recarga, o iframe continua lendo a partição original (a chave
+pré-concessão aparece ao lado da pós-concessão) e nada do que
+ele grava aparece em primeira parte — a API concede cookies,
+não a origem. E `document.hasStorageAccess()` respondeu
+`true` o tempo todo, com o IndexedDB particionado: **não é
+sonda da partição**. A decisão que os dados sustentam: a casca
+iframe promete **um device por site anfitrião** em qualquer
+contexto de terceiro e **recusa** prometer device único via
+concessão; a concessão entra na casca como continuidade de
+sessão, nunca como promessa de device.
 
 ### 7. Autônoma: PWA com offline honesto
 

@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cochicho — página de demonstração das cascas</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 1rem; font-family: monospace; background: #f4efe6; color: #0a0a0a; }
+  main { max-width: 62rem; margin: 0 auto; }
+  h1 { font-size: 1.3rem; }
+  h2 { font-size: 1.05rem; margin-top: 2rem; }
+  table { border-collapse: collapse; width: 100%; margin: 0.6rem 0; }
+  th, td { border: 1px solid #999; padding: 0.45rem 0.6rem; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+  .grade { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  iframe { width: 100%; min-height: 22rem; border: 2px solid #999; background: #f4efe6; }
+  #cochicho { border: 1px dashed #999; padding: 0.8rem; min-height: 6rem; }
+  button { font: inherit; padding: 0.45rem 0.9rem; cursor: pointer; margin: 0.2rem 0.2rem 0.2rem 0; }
+  .aviso { border: 2px solid #dc143c; color: #dc143c; padding: 0.5rem 0.7rem; font-weight: bold; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Cochicho — as três embalagens, um componente só</h1>
+  <p>Esta é a página de demonstração do lauda#273: uma página
+  anfitriã monta o Cochicho de dois jeitos (iframe e in-page) e
+  aponta o terceiro (a autônoma), sem fork de código — as três
+  embalagens executam o mesmo contrato de montagem sobre o mesmo
+  bundle.</p>
+
+  <h2>A matriz de confiança (spec de desenho, §10)</h2>
+  <table>
+    <tr>
+      <th>Embalagem</th><th>Quem cifra (direto)</th><th>Onde mora a chave</th><th>Quem mais vê texto claro</th>
+    </tr>
+    <tr>
+      <td>Autônoma (PWA)</td><td>O navegador</td><td>IndexedDB da origem do Cochicho</td><td>Ninguém por desenho</td>
+    </tr>
+    <tr>
+      <td>Embutido in-page</td><td>O navegador</td><td>IndexedDB do anfitrião</td><td>O JS do anfitrião alcança chave e texto</td>
+    </tr>
+    <tr>
+      <td>Embutido iframe</td><td>O navegador, na origem do Cochicho</td><td>IndexedDB do Cochicho</td><td>Ninguém: o anfitrião ganha a janela, não as chaves</td>
+    </tr>
+  </table>
+  <p>No modo Sereno, quem cifra é o Sereno em qualquer embalagem
+  — e no in-page o texto claro e o token pousam na origem do
+  anfitrião mesmo assim. A frase que resume: no modo direto,
+  confia-se no navegador e na origem; no modo Sereno, confia-se
+  no servidor dela; embutido in-page em site dos outros,
+  confia-se também nos outros.</p>
+
+  <h2>Embutido iframe — o indicado pra terceiros</h2>
+  <p>A página abaixo é servida da origem do Cochicho; esta
+  página anfitriã só fala com ela por postMessage (tema, abrir
+  conversa, altura) e nunca toca em senha, token ou chave.</p>
+  <p>
+    <button id="tema-claro" type="button">Tema claro pro iframe</button>
+    <button id="tema-escuro" type="button">Tema escuro pro iframe</button>
+    <button id="abrir" type="button">Abrir conversa com maria@lumen.pink</button>
+  </p>
+  <p id="estado-iframe">Esperando o pronto do iframe…</p>
+  <iframe id="janela" src="iframe.html" title="Cochicho embutido em iframe"></iframe>
+  <script>
+    // A origem do anfitrião vai declarada na URL de embutir: é
+    // contra ela que o iframe confere as mensagens (igualdade
+    // exata). Nesta demonstração, anfitrião e Cochicho são
+    // servidos da mesma origem.
+    document.getElementById("janela").src =
+      "iframe.html?anfitriao=" + encodeURIComponent(window.location.origin);
+  </script>
+
+  <h2>Embutido in-page — pras origens dela e anfitriões de confiança declarada</h2>
+  <p class="aviso">Nesta embalagem, o script desta página alcança o texto claro, o token e, no modo direto, a chave. É o preço declarado do in-page — pra terceiros, use o iframe.</p>
+  <div id="cochicho">
+    <p>O componente monta aqui, pelo carregador, com a sessão que
+    o anfitrião injetar (ou o login próprio da casca).</p>
+    <button id="montar-in-page" type="button">Montar o Cochicho in-page</button>
+  </div>
+
+  <h2>Autônoma — o PWA</h2>
+  <p>A terceira embalagem é a página própria do Cochicho,
+  instalável: <a href="autonomo.html">abrir a casca autônoma</a>.
+  Origem única e dela: o device mais estável do modo direto.</p>
+</main>
+
+<script src="embutido.js"></script>
+<script>
+  const janela = document.getElementById("janela");
+  const estado = document.getElementById("estado-iframe");
+  // Nesta demonstração as páginas são servidas da mesma origem;
+  // em produção, o destino é a origem do Cochicho — igualdade
+  // exata, como o protocolo manda.
+  const origemCochicho = window.location.origin;
+
+  function proIframe(mensagem) {
+    janela.contentWindow.postMessage(JSON.stringify(mensagem), origemCochicho);
+  }
+
+  window.addEventListener("message", (evento) => {
+    if (evento.origin !== origemCochicho) {
+      return;
+    }
+    let mensagem;
+    try {
+      mensagem = JSON.parse(evento.data);
+    } catch {
+      return;
+    }
+    if (mensagem.tipo === "pronto") {
+      estado.textContent = "O iframe montou e está escutando o protocolo.";
+    } else if (mensagem.tipo === "altura") {
+      janela.style.height = mensagem.px + "px";
+    }
+  });
+
+  document.getElementById("tema-claro").addEventListener("click", () =>
+    proIframe({ tipo: "tema", rotulo: "anfitriao-claro", escuro: false })
+  );
+  document.getElementById("tema-escuro").addEventListener("click", () =>
+    proIframe({ tipo: "tema", rotulo: "anfitriao-escuro", escuro: true })
+  );
+  document.getElementById("abrir").addEventListener("click", () =>
+    proIframe({ tipo: "abrir-conversa", jid: "maria@lumen.pink" })
+  );
+
+  document.getElementById("montar-in-page").addEventListener("click", () => {
+    CochichoEmbutido.montar(document.getElementById("cochicho"), {
+      origem: "",
+      credenciais: "login-proprio",
+      tema: { rotulo: "anfitriao", escuro: false },
+      conta: "",
+    });
+  });
+</script>
+</body>
+</html>
