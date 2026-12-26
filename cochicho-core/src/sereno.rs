@@ -36,18 +36,18 @@ macro_rules! enum_fio {
 
         impl From<String> for $nome {
             fn from(texto: String) -> Self {
-                // ph4: stub — toda variante cai em Desconhecido até a
-                // implementação (ph5) preencher os braços do match.
-                $nome::Desconhecido(texto)
+                match texto.as_str() {
+                    $($texto => $nome::$variante,)+
+                    _ => $nome::Desconhecido(texto),
+                }
             }
         }
 
         impl From<$nome> for String {
             fn from(valor: $nome) -> Self {
-                // ph4: stub — idem, no sentido da serialização.
                 match valor {
+                    $($nome::$variante => $texto.to_owned(),)+
                     $nome::Desconhecido(texto) => texto,
-                    _ => String::new(),
                 }
             }
         }
@@ -56,10 +56,9 @@ macro_rules! enum_fio {
             /// O texto do contrato desta variante (o próprio texto
             /// cru, se desconhecida).
             pub fn texto(&self) -> &str {
-                // ph4: stub.
                 match self {
+                    $($nome::$variante => $texto,)+
                     $nome::Desconhecido(texto) => texto,
-                    _ => "",
                 }
             }
         }
@@ -416,6 +415,96 @@ pub struct EnvelopeErro {
 /// dia do mês, bissexto) sem `chrono`, na disciplina da pilha;
 /// texto fora da forma devolve `None` nomeado, nunca um número
 /// inventado.
-pub fn instante_unix(_texto: &str) -> Option<i64> {
-    unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+pub fn instante_unix(texto: &str) -> Option<i64> {
+    let bytes = texto.as_bytes();
+    // A forma mínima é `AAAA-MM-DDTHH:MM:SSZ` (20 caracteres).
+    if bytes.len() < 20 {
+        return None;
+    }
+    if bytes[4] != b'-' || bytes[7] != b'-' || bytes[10] != b'T' || bytes[13] != b':' || bytes[16] != b':' {
+        return None;
+    }
+    let ano = numero(bytes, 0, 4)?;
+    let mes = numero(bytes, 5, 7)?;
+    let dia = numero(bytes, 8, 10)?;
+    let hora = numero(bytes, 11, 13)?;
+    let minuto = numero(bytes, 14, 16)?;
+    let segundo = numero(bytes, 17, 19)?;
+    if !(1..=12).contains(&mes) || dia < 1 || dia > dias_no_mes(ano, mes) {
+        return None;
+    }
+    if hora > 23 || minuto > 59 || segundo > 59 {
+        return None;
+    }
+    // Depois dos segundos: fração opcional e o fuso, até o fim.
+    let mut i = 19;
+    if bytes.get(i) == Some(&b'.') {
+        i += 1;
+        let inicio = i;
+        while bytes.get(i).is_some_and(|b| b.is_ascii_digit()) {
+            i += 1;
+        }
+        if i == inicio {
+            return None; // ponto sem dígito não é fração
+        }
+    }
+    let deslocamento = match bytes.get(i) {
+        Some(b'Z') if i + 1 == bytes.len() => 0,
+        Some(sinal @ (b'+' | b'-')) => {
+            if bytes.len() != i + 6 || bytes[i + 3] != b':' {
+                return None;
+            }
+            let hh = numero(bytes, i + 1, i + 3)?;
+            let mm = numero(bytes, i + 4, i + 6)?;
+            if hh > 23 || mm > 59 {
+                return None;
+            }
+            let valor = hh * 3600 + mm * 60;
+            if *sinal == b'+' { valor } else { -valor }
+        }
+        _ => return None,
+    };
+    let dias = dias_desde_a_epoca(ano, mes, dia);
+    Some(dias * 86_400 + hora * 3600 + minuto * 60 + segundo - deslocamento)
+}
+
+/// Lê `bytes[inicio..fim]` como número decimal; qualquer byte fora
+/// de `0-9` recusa.
+fn numero(bytes: &[u8], inicio: usize, fim: usize) -> Option<i64> {
+    let mut valor: i64 = 0;
+    for &b in bytes.get(inicio..fim)? {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        valor = valor * 10 + i64::from(b - b'0');
+    }
+    Some(valor)
+}
+
+/// Quantos dias o mês tem no ano dado (0 pra mês inválido).
+fn dias_no_mes(ano: i64, mes: i64) -> i64 {
+    match mes {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (ano % 4 == 0 && ano % 100 != 0) || ano % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// Dias de 1970-01-01 até a data civil dada (algoritmo de Hinnant,
+/// `days_from_civil`): aritmética pura, sem tabela de meses.
+fn dias_desde_a_epoca(ano: i64, mes: i64, dia: i64) -> i64 {
+    let a = if mes <= 2 { ano - 1 } else { ano };
+    let era = if a >= 0 { a } else { a - 399 } / 400;
+    let ano_na_era = a - era * 400; // [0, 399]
+    let mes_deslocado = (mes + 9) % 12; // março = 0 … fevereiro = 11
+    let dia_no_ano = (153 * mes_deslocado + 2) / 5 + dia - 1;
+    let dia_na_era = ano_na_era * 365 + ano_na_era / 4 - ano_na_era / 100 + dia_no_ano;
+    era * 146_097 + dia_na_era - 719_468
 }

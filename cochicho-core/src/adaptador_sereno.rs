@@ -17,10 +17,13 @@ use std::fmt;
 
 use jid::BareJid;
 
+use serde::Deserialize;
+
 use crate::sereno::{
-    Casca, CodigoErro, Confianca, Contato, Conversa, Dispositivo, DispositivoContato,
-    DispositivoProprio, Escopo, Mensagem, PaginaMensagens, Sala, SessaoCriada, SessaoRenovada,
-    SessaoResumo,
+    Casca, CodigoErro, Cobertura, Confianca, ConfiancaPedido, Contato, Conversa, Dispositivo,
+    DispositivoContato, DispositivoProprio, EmissaoPedido, EnvelopeErro, EnvioPedido, Escopo,
+    EstadoMensagem, Evento, LeituraPedido, Mensagem, PaginaMensagens, Presenca, Sala, SessaoCriada,
+    SessaoRenovada, SessaoResumo, TipoEvento,
 };
 
 /// Método HTTP dos pedidos da porta (só os que a API usa).
@@ -197,8 +200,6 @@ pub struct EventoCruSse {
 /// texto → frames. Acumula pedaços (o corte pode cair em qualquer
 /// ponto), separa frames por linha em branco, ignora comentários e
 /// campos desconhecidos — a forma da especificação do SSE.
-// ph4: os campos só passam a ser lidos na implementação (ph5).
-#[allow(dead_code)]
 #[derive(Debug, Default)]
 pub struct AnalisadorSse {
     /// Texto recebido ainda sem frame completo.
@@ -220,9 +221,118 @@ impl AnalisadorSse {
     /// Alimenta um pedaço e devolve os frames que ele completou.
     /// Frame sem `data:` não é despachado (a regra do SSE); frame
     /// incompleto no fim do fluxo é descartado, não meio-entregue.
-    pub fn empurrar(&mut self, _pedaco: &str) -> Vec<EventoCruSse> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+    pub fn empurrar(&mut self, pedaco: &str) -> Vec<EventoCruSse> {
+        self.buffer.push_str(pedaco);
+        let mut prontos = Vec::new();
+        while let Some(pos) = self.buffer.find('\n') {
+            let linha: String = self.buffer.drain(..=pos).collect();
+            let linha = linha.trim_end_matches(['\n', '\r']);
+            self.processar_linha(linha, &mut prontos);
+        }
+        prontos
     }
+
+    /// Uma linha completa do fluxo: monta o frame corrente ou, na
+    /// linha em branco, despacha o que estiver montado.
+    fn processar_linha(&mut self, linha: &str, prontos: &mut Vec<EventoCruSse>) {
+        if linha.is_empty() {
+            if !self.dados.is_empty() {
+                prontos.push(EventoCruSse {
+                    id: self.id.take(),
+                    evento: self.evento.take(),
+                    dados: self.dados.join("\n"),
+                });
+                self.dados.clear();
+            } else {
+                self.id = None;
+                self.evento = None;
+            }
+            return;
+        }
+        if linha.starts_with(':') {
+            return; // comentário (o keep-alive do servidor)
+        }
+        let (campo, valor) = match linha.split_once(':') {
+            Some((campo, valor)) => (campo, valor.strip_prefix(' ').unwrap_or(valor)),
+            None => (linha, ""),
+        };
+        match campo {
+            "data" => self.dados.push(valor.to_owned()),
+            "event" => self.evento = Some(valor.to_owned()),
+            // `id` com NUL é ignorado (a regra do SSE contra cursor
+            // envenenado).
+            "id" if !valor.contains('\0') => self.id = Some(valor.to_owned()),
+            _ => {} // campo desconhecido: ignora, pela especificação
+        }
+    }
+}
+
+/// Percent-encode de um segmento de caminho: fica legível o que é
+/// `pchar` seguro pro contrato (`@` inclusive — JID sem codificar o
+/// `@` é o que os logs leem); todo o resto vira `%XX`.
+fn codificar_segmento(texto: &str) -> String {
+    codificar(texto, true)
+}
+
+/// Percent-encode de um valor de consulta: aí nem o `@` fica —
+/// valor de consulta não é endereço pra olho humano.
+fn codificar_parametro(texto: &str) -> String {
+    codificar(texto, false)
+}
+
+fn codificar(texto: &str, preservar_arroba: bool) -> String {
+    let mut saida = String::with_capacity(texto.len());
+    for &b in texto.as_bytes() {
+        let seguro = b.is_ascii_alphanumeric()
+            || matches!(b, b'-' | b'.' | b'_' | b'~')
+            || (preservar_arroba && b == b'@');
+        if seguro {
+            saida.push(char::from(b));
+        } else {
+            saida.push_str(&format!("%{b:02X}"));
+        }
+    }
+    saida
+}
+
+// As formas de `dados` por tipo de evento (api.md §4.7), lidas do
+// objeto Evento pelo cliente: tipo conhecido com a carga fora
+// destas formas é erro de protocolo, não evento pela metade.
+
+#[derive(Deserialize)]
+struct MensagemEstadoDados {
+    id: String,
+    #[serde(default)]
+    estado: Option<EstadoMensagem>,
+    #[serde(default)]
+    cobertura: Option<Cobertura>,
+    #[serde(default)]
+    estagio: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PresencaMudancaDados {
+    jid: String,
+    presenca: Presenca,
+}
+
+#[derive(Deserialize)]
+struct JidDados {
+    jid: String,
+}
+
+#[derive(Deserialize)]
+struct ConfiancaMudancaDados {
+    jid: String,
+    device_id: u32,
+    confianca: Confianca,
+}
+
+#[derive(Deserialize)]
+struct SerenoConexaoDados {
+    conectado: bool,
+    #[serde(default)]
+    desde: Option<String>,
 }
 
 /// Um evento da sessão já tipado pelo cliente (spec de
@@ -312,7 +422,6 @@ pub struct ConfigSereno {
 /// emissão. **Só em memória** — persistir credencial é decisão
 /// visível da casca (spec de desenho, §11.4), nunca default do
 /// núcleo.
-#[allow(dead_code)]
 struct SessaoAtiva {
     token: String,
     criada: SessaoCriada,
@@ -320,7 +429,6 @@ struct SessaoAtiva {
 
 /// O fluxo de eventos aberto: o canal, o parser e os frames já
 /// parseados ainda não entregues.
-#[allow(dead_code)]
 struct FluxoEventos<F: CanalTextos> {
     canal: F,
     analisador: AnalisadorSse,
@@ -329,7 +437,6 @@ struct FluxoEventos<F: CanalTextos> {
 
 /// O cliente da API do Sereno sobre a porta HTTP. Não deriva
 /// `Debug`: guarda o token da sessão.
-#[allow(dead_code)]
 pub struct ClienteSereno<P: PortaHttp> {
     porta: P,
     config: ConfigSereno,
@@ -343,13 +450,45 @@ impl<P: PortaHttp> ClienteSereno<P> {
     /// Valida a forma local (decisão 4 da spec de implementação):
     /// `url_base` vazia, sem esquema ou em claro fora de host local
     /// de bancada é `Configuracao`, antes de qualquer pedido.
-    pub fn new(_porta: P, _config: ConfigSereno) -> Result<Self, ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+    pub fn new(porta: P, config: ConfigSereno) -> Result<Self, ErroSereno> {
+        let base = config.url_base.trim();
+        if base.is_empty() {
+            return Err(ErroSereno::Configuracao(
+                "url_base vazia: o endereço do Sereno é configuração obrigatória".to_owned(),
+            ));
+        }
+        if let Some(resto) = base.strip_prefix("https://") {
+            if resto.is_empty() {
+                return Err(ErroSereno::Configuracao(
+                    "url_base sem host depois do esquema".to_owned(),
+                ));
+            }
+        } else if let Some(resto) = base.strip_prefix("http://") {
+            // A exceção nomeada da decisão 4: bancada local não tem
+            // TLS; fora dela, token não anda em claro.
+            let host = resto.split(['/', ':']).next().unwrap_or("");
+            if !matches!(host, "localhost" | "127.0.0.1" | "[::1]") {
+                return Err(ErroSereno::Configuracao(format!(
+                    "url_base em claro fora de host local: {base}"
+                )));
+            }
+        } else {
+            return Err(ErroSereno::Configuracao(format!(
+                "url_base sem esquema https: {base}"
+            )));
+        }
+        Ok(ClienteSereno {
+            porta,
+            config,
+            sessao: None,
+            eventos: None,
+            ultimo_evento_id: None,
+        })
     }
 
     /// A sessão ativa, se há uma emitida e vigente neste cliente.
     pub fn sessao(&self) -> Option<&SessaoCriada> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+        self.sessao.as_ref().map(|s| &s.criada)
     }
 
     /// Emite a sessão pela troca OIDC (api.md §3): devolve o
@@ -357,54 +496,105 @@ impl<P: PortaHttp> ClienteSereno<P> {
     /// guarda em memória pras chamadas seguintes.
     pub async fn emitir_sessao(
         &mut self,
-        _token_oidc: &str,
-        _escopos: &[Escopo],
+        token_oidc: &str,
+        escopos: &[Escopo],
     ) -> Result<SessaoCriada, ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+        let pedido = EmissaoPedido {
+            casca: self.config.casca.clone(),
+            token_oidc: token_oidc.to_owned(),
+            escopos: if escopos.is_empty() {
+                None
+            } else {
+                Some(escopos.to_vec())
+            },
+        };
+        let corpo = Self::serializar(&pedido)?;
+        let http = PedidoHttp {
+            metodo: MetodoHttp::Post,
+            caminho: self.url("v1/sessoes"),
+            cabecalhos: vec![("Origin".to_owned(), self.config.origem.clone())],
+            corpo: Some(corpo),
+        };
+        let criada: SessaoCriada = self.executar_json(http, 201).await?;
+        self.sessao = Some(SessaoAtiva {
+            token: criada.token.clone(),
+            criada: criada.clone(),
+        });
+        Ok(criada)
     }
 
     /// Renova a sessão do token apresentado (api.md §2.5): estende
     /// a expiração sem mudar escopo, casca nem origem.
     pub async fn renovar_sessao(&mut self) -> Result<SessaoRenovada, ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+        let http = self.pedido(MetodoHttp::Post, "v1/sessoes/atual/renovar", None)?;
+        let renovada: SessaoRenovada = self.executar_json(http, 200).await?;
+        if let Some(sessao) = &mut self.sessao {
+            sessao.criada.expira_em = renovada.expira_em.clone();
+        }
+        Ok(renovada)
     }
 
     /// Lista os registros de sessão da conta (escopo `sessoes`).
     pub async fn listar_sessoes(&mut self) -> Result<Vec<SessaoResumo>, ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+        let http = self.pedido(MetodoHttp::Get, "v1/sessoes", None)?;
+        self.executar_json(http, 200).await
     }
 
     /// Revoga uma sessão pelo id (escopo `sessoes`).
-    pub async fn revogar_sessao(&mut self, _sessao_id: &str) -> Result<(), ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+    pub async fn revogar_sessao(&mut self, sessao_id: &str) -> Result<(), ErroSereno> {
+        let recurso = format!("v1/sessoes/{}", codificar_segmento(sessao_id));
+        let http = self.pedido(MetodoHttp::Delete, &recurso, None)?;
+        self.executar_sem_corpo(http, 204).await
     }
 
     /// Revoga todas as sessões de uma casca de uma vez (escopo
     /// `sessoes`) — a resposta a "o token daquela casca vazou".
-    pub async fn revogar_sessoes_da_casca(&mut self, _casca: Casca) -> Result<(), ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+    /// Revogar a **própria** casca derruba a sessão deste cliente
+    /// junto: ela é esquecida localmente.
+    pub async fn revogar_sessoes_da_casca(&mut self, casca: Casca) -> Result<(), ErroSereno> {
+        let recurso = format!("v1/sessoes?casca={}", codificar_parametro(casca.texto()));
+        let http = self.pedido(MetodoHttp::Delete, &recurso, None)?;
+        self.executar_sem_corpo(http, 204).await?;
+        if casca == self.config.casca {
+            self.sessao = None;
+            self.eventos = None;
+        }
+        Ok(())
     }
 
     /// Revoga a própria sessão (qualquer sessão pode, sem escopo
     /// extra) e a esquece localmente.
     pub async fn revogar_a_propria_sessao(&mut self) -> Result<(), ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+        let id = match &self.sessao {
+            Some(sessao) => sessao.criada.sessao_id.clone(),
+            None => return Err(ErroSereno::SessaoAusente),
+        };
+        let recurso = format!("v1/sessoes/{}", codificar_segmento(&id));
+        let http = self.pedido(MetodoHttp::Delete, &recurso, None)?;
+        let resultado = self.executar_sem_corpo(http, 204).await;
+        // Sucesso ou sessão já morta no servidor: localmente, acabou.
+        self.sessao = None;
+        self.eventos = None;
+        resultado
     }
 
     /// O estado do device do Sereno (escopo `leitura`).
     pub async fn dispositivo(&mut self) -> Result<Dispositivo, ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+        let http = self.pedido(MetodoHttp::Get, "v1/dispositivo", None)?;
+        self.executar_json(http, 200).await
     }
 
     /// Os devices da conta, o do Sereno marcado (escopo `leitura`).
     pub async fn dispositivos_da_conta(&mut self) -> Result<Vec<DispositivoProprio>, ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+        let http = self.pedido(MetodoHttp::Get, "v1/dispositivos", None)?;
+        self.executar_json(http, 200).await
     }
 
     /// As conversas 1:1 com última mensagem, não lidas e presença
     /// (escopo `leitura`).
     pub async fn conversas(&mut self) -> Result<Vec<Conversa>, ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+        let http = self.pedido(MetodoHttp::Get, "v1/conversas", None)?;
+        self.executar_json(http, 200).await
     }
 
     /// Uma página de mensagens da conversa, da mais recente pra
@@ -413,11 +603,27 @@ impl<P: PortaHttp> ClienteSereno<P> {
     /// 50, teto 100 — quem valida é o servidor).
     pub async fn mensagens(
         &mut self,
-        _conversa: &BareJid,
-        _antes_de: Option<&str>,
-        _limite: Option<u16>,
+        conversa: &BareJid,
+        antes_de: Option<&str>,
+        limite: Option<u16>,
     ) -> Result<PaginaMensagens, ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+        let mut recurso = format!(
+            "v1/conversas/{}/mensagens",
+            codificar_segmento(&conversa.to_string())
+        );
+        let mut parametros: Vec<String> = Vec::new();
+        if let Some(cursor) = antes_de {
+            parametros.push(format!("antes_de={}", codificar_parametro(cursor)));
+        }
+        if let Some(limite) = limite {
+            parametros.push(format!("limite={limite}"));
+        }
+        if !parametros.is_empty() {
+            recurso.push('?');
+            recurso.push_str(&parametros.join("&"));
+        }
+        let http = self.pedido(MetodoHttp::Get, &recurso, None)?;
+        self.executar_json(http, 200).await
     }
 
     /// Envia texto pra conversa (escopo `envio`): o Sereno cifra
@@ -425,73 +631,346 @@ impl<P: PortaHttp> ClienteSereno<P> {
     /// o desfecho chega pelo evento `mensagem.estado`.
     pub async fn enviar_mensagem(
         &mut self,
-        _conversa: &BareJid,
-        _texto: &str,
+        conversa: &BareJid,
+        texto: &str,
     ) -> Result<Mensagem, ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+        let recurso = format!(
+            "v1/conversas/{}/mensagens",
+            codificar_segmento(&conversa.to_string())
+        );
+        let corpo = Self::serializar(&EnvioPedido {
+            texto: texto.to_owned(),
+        })?;
+        let http = self.pedido(MetodoHttp::Post, &recurso, Some(corpo))?;
+        self.executar_json(http, 202).await
     }
 
     /// Marca a conversa lida até a mensagem indicada (escopo
     /// `leitura`; a leitura é da conta, não da sessão).
-    pub async fn marcar_lida(&mut self, _conversa: &BareJid, _ate_id: &str) -> Result<(), ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+    pub async fn marcar_lida(&mut self, conversa: &BareJid, ate_id: &str) -> Result<(), ErroSereno> {
+        let recurso = format!(
+            "v1/conversas/{}/leitura",
+            codificar_segmento(&conversa.to_string())
+        );
+        let corpo = Self::serializar(&LeituraPedido {
+            ate_id: ate_id.to_owned(),
+        })?;
+        let http = self.pedido(MetodoHttp::Post, &recurso, Some(corpo))?;
+        self.executar_sem_corpo(http, 204).await
     }
 
     /// Confirma que a casca processou/exibiu a mensagem — o ack
     /// que move `entregue → confirmada` na entrada (escopo
     /// `leitura`).
-    pub async fn confirmar_mensagem(&mut self, _mensagem_id: &str) -> Result<(), ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+    pub async fn confirmar_mensagem(&mut self, mensagem_id: &str) -> Result<(), ErroSereno> {
+        let recurso = format!(
+            "v1/mensagens/{}/confirmacao",
+            codificar_segmento(mensagem_id)
+        );
+        let http = self.pedido(MetodoHttp::Post, &recurso, None)?;
+        self.executar_sem_corpo(http, 204).await
     }
 
     /// O contato e a presença básica dele (escopo `leitura`).
-    pub async fn contato(&mut self, _jid: &BareJid) -> Result<Contato, ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+    pub async fn contato(&mut self, jid: &BareJid) -> Result<Contato, ErroSereno> {
+        let recurso = format!("v1/contatos/{}", codificar_segmento(&jid.to_string()));
+        let http = self.pedido(MetodoHttp::Get, &recurso, None)?;
+        self.executar_json(http, 200).await
     }
 
     /// Os devices conhecidos do contato, com fingerprint e
     /// confiança (escopo `leitura`).
     pub async fn dispositivos_do_contato(
         &mut self,
-        _jid: &BareJid,
+        jid: &BareJid,
     ) -> Result<Vec<DispositivoContato>, ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+        let recurso = format!(
+            "v1/contatos/{}/dispositivos",
+            codificar_segmento(&jid.to_string())
+        );
+        let http = self.pedido(MetodoHttp::Get, &recurso, None)?;
+        self.executar_json(http, 200).await
     }
 
     /// Marca a confiança de um device do contato (escopo
     /// `confianca`): revogar exclui o device do fan-out.
     pub async fn marcar_confianca(
         &mut self,
-        _jid: &BareJid,
-        _device_id: u32,
-        _estado: Confianca,
+        jid: &BareJid,
+        device_id: u32,
+        estado: Confianca,
     ) -> Result<DispositivoContato, ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+        let recurso = format!(
+            "v1/contatos/{}/dispositivos/{device_id}/confianca",
+            codificar_segmento(&jid.to_string())
+        );
+        let corpo = Self::serializar(&ConfiancaPedido { estado })?;
+        let http = self.pedido(MetodoHttp::Post, &recurso, Some(corpo))?;
+        self.executar_json(http, 200).await
     }
 
     /// Os bookmarks de salas da conta (escopo `leitura`; leitura
     /// na v1).
     pub async fn salas(&mut self) -> Result<Vec<Sala>, ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+        let http = self.pedido(MetodoHttp::Get, "v1/salas", None)?;
+        self.executar_json(http, 200).await
     }
 
     /// Abre o fluxo de eventos da sessão (escopo `leitura`),
     /// retomando do último cursor conhecido (`Last-Event-ID`),
-    /// quando há um.
+    /// quando há um. Abrir com um fluxo já aberto fecha o anterior.
     pub async fn abrir_eventos(&mut self) -> Result<(), ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+        self.fechar_eventos().await;
+        let mut http = self.pedido(MetodoHttp::Get, "v1/eventos", None)?;
+        http.cabecalhos
+            .push(("Accept".to_owned(), "text/event-stream".to_owned()));
+        if let Some(cursor) = &self.ultimo_evento_id {
+            http.cabecalhos
+                .push(("Last-Event-ID".to_owned(), cursor.clone()));
+        }
+        let resposta = self
+            .porta
+            .abrir_fluxo(http)
+            .await
+            .map_err(ErroSereno::Transporte)?;
+        if resposta.status != 200 {
+            // Status de erro é envelope JSON, não fluxo: drena pra
+            // montar o erro nomeado.
+            let mut fluxo = resposta.fluxo;
+            let mut corpo = String::new();
+            while let Some(pedaco) = fluxo.receber().await {
+                corpo.push_str(&pedaco);
+            }
+            return Err(self.erro_de_resposta(resposta.status, &corpo));
+        }
+        self.eventos = Some(FluxoEventos {
+            canal: resposta.fluxo,
+            analisador: AnalisadorSse::new(),
+            fila: VecDeque::new(),
+        });
+        Ok(())
     }
 
-    /// O próximo evento do fluxo, já tipado. Fluxo fechado é
-    /// `Transporte(CanalFechado)` — reportado uma vez; reconectar
-    /// (com o cursor guardado) é política de quem chama.
+    /// O próximo evento do fluxo, já tipado. Fluxo fechado (ou
+    /// nunca aberto) é `Transporte(CanalFechado)` — reportado uma
+    /// vez; reconectar (com o cursor guardado) é política de quem
+    /// chama.
     pub async fn proximo_evento(&mut self) -> Result<EventoSessao, ErroSereno> {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+        loop {
+            let cru = {
+                let eventos = match self.eventos.as_mut() {
+                    Some(eventos) => eventos,
+                    None => return Err(ErroSereno::Transporte(ErroHttp::CanalFechado)),
+                };
+                match eventos.fila.pop_front() {
+                    Some(cru) => cru,
+                    None => match eventos.canal.receber().await {
+                        Some(pedaco) => {
+                            let frames = eventos.analisador.empurrar(&pedaco);
+                            eventos.fila.extend(frames);
+                            continue;
+                        }
+                        None => return Err(ErroSereno::Transporte(ErroHttp::CanalFechado)),
+                    },
+                }
+            };
+            // O cursor de reconexão é o `id` do frame (o transporte),
+            // não o de dentro do payload — decisão 5 da spec.
+            if let Some(id) = &cru.id {
+                self.ultimo_evento_id = Some(id.clone());
+            }
+            return self.interpretar(cru);
+        }
     }
 
     /// Fecha o fluxo de eventos, se aberto. O cursor fica guardado
     /// pra próxima abertura.
     pub async fn fechar_eventos(&mut self) {
-        unimplemented!("ph4: stub do adaptador Sereno (lauda#271)")
+        if let Some(mut eventos) = self.eventos.take() {
+            eventos.canal.fechar().await;
+        }
+    }
+
+    /// Interpreta um frame cru no evento tipado: o objeto `Evento`
+    /// do contrato, com `dados` lidos na forma do tipo. Tipo
+    /// conhecido com a carga fora da forma é `Protocolo`; tipo
+    /// desconhecido é `EventoSessao::Desconhecido`, sem derrubar o
+    /// fluxo.
+    fn interpretar(&self, cru: EventoCruSse) -> Result<EventoSessao, ErroSereno> {
+        let evento: Evento = serde_json::from_str(&cru.dados).map_err(|e| {
+            ErroSereno::Protocolo(format!("evento fora do contrato: {e}"))
+        })?;
+        let tipo = evento.tipo.texto().to_owned();
+        let dados = evento.dados;
+        let fora_da_forma = |e: serde_json::Error| {
+            ErroSereno::Protocolo(format!("dados do evento {tipo} fora da forma: {e}"))
+        };
+        Ok(match evento.tipo {
+            TipoEvento::MensagemNova => EventoSessao::MensagemNova(
+                serde_json::from_value(dados).map_err(fora_da_forma)?,
+            ),
+            TipoEvento::MensagemEstado => {
+                let carga: MensagemEstadoDados =
+                    serde_json::from_value(dados).map_err(fora_da_forma)?;
+                EventoSessao::MensagemEstado {
+                    id: carga.id,
+                    estado: carga.estado,
+                    cobertura: carga.cobertura,
+                    estagio: carga.estagio,
+                }
+            }
+            TipoEvento::PresencaMudanca => {
+                let carga: PresencaMudancaDados =
+                    serde_json::from_value(dados).map_err(fora_da_forma)?;
+                EventoSessao::PresencaMudanca {
+                    jid: carga.jid,
+                    presenca: carga.presenca,
+                }
+            }
+            TipoEvento::DispositivosMudanca => {
+                let carga: JidDados = serde_json::from_value(dados).map_err(fora_da_forma)?;
+                EventoSessao::DispositivosMudanca { jid: carga.jid }
+            }
+            TipoEvento::ConfiancaMudanca => {
+                let carga: ConfiancaMudancaDados =
+                    serde_json::from_value(dados).map_err(fora_da_forma)?;
+                EventoSessao::ConfiancaMudanca {
+                    jid: carga.jid,
+                    device_id: carga.device_id,
+                    confianca: carga.confianca,
+                }
+            }
+            TipoEvento::SerenoConexao => {
+                let carga: SerenoConexaoDados =
+                    serde_json::from_value(dados).map_err(fora_da_forma)?;
+                EventoSessao::SerenoConexao {
+                    conectado: carga.conectado,
+                    desde: carga.desde,
+                }
+            }
+            TipoEvento::SincronizacaoNecessaria => EventoSessao::SincronizacaoNecessaria,
+            TipoEvento::Desconhecido(tipo_cru) => EventoSessao::Desconhecido {
+                tipo: tipo_cru,
+                dados,
+            },
+        })
+    }
+
+    /// A URL completa de um recurso (`v1/...`) sob a base da
+    /// configuração.
+    fn url(&self, recurso: &str) -> String {
+        format!(
+            "{}/{}",
+            self.config.url_base.trim_end_matches('/'),
+            recurso
+        )
+    }
+
+    /// Monta um pedido autenticado: `Origin` sempre (o vínculo é
+    /// conferido a cada chamada), `Authorization` com o token da
+    /// sessão, `Content-Type` quando há corpo. Sem sessão emitida,
+    /// é `SessaoAusente` **antes** de tocar na porta.
+    fn pedido(
+        &self,
+        metodo: MetodoHttp,
+        recurso: &str,
+        corpo: Option<String>,
+    ) -> Result<PedidoHttp, ErroSereno> {
+        let sessao = self.sessao.as_ref().ok_or(ErroSereno::SessaoAusente)?;
+        let mut cabecalhos = vec![
+            ("Origin".to_owned(), self.config.origem.clone()),
+            (
+                "Authorization".to_owned(),
+                format!("Bearer {}", sessao.token),
+            ),
+        ];
+        if corpo.is_some() {
+            cabecalhos.push(("Content-Type".to_owned(), "application/json".to_owned()));
+        }
+        Ok(PedidoHttp {
+            metodo,
+            caminho: self.url(recurso),
+            cabecalhos,
+            corpo,
+        })
+    }
+
+    /// Serializa um corpo de pedido do contrato.
+    fn serializar<T: serde::Serialize>(valor: &T) -> Result<String, ErroSereno> {
+        serde_json::to_string(valor)
+            .map_err(|e| ErroSereno::Protocolo(format!("serializar pedido do contrato: {e}")))
+    }
+
+    /// Executa um pedido comum esperando um corpo JSON no status
+    /// dado.
+    async fn executar_json<T: serde::de::DeserializeOwned>(
+        &mut self,
+        pedido: PedidoHttp,
+        status_esperado: u16,
+    ) -> Result<T, ErroSereno> {
+        let resposta = self
+            .porta
+            .executar(pedido)
+            .await
+            .map_err(ErroSereno::Transporte)?;
+        self.conferir_status(resposta.status, &resposta.corpo, status_esperado)?;
+        serde_json::from_str(&resposta.corpo).map_err(|e| {
+            ErroSereno::Protocolo(format!("resposta fora do contrato: {e}"))
+        })
+    }
+
+    /// Executa um pedido comum cuja resposta é só o status (204).
+    async fn executar_sem_corpo(
+        &mut self,
+        pedido: PedidoHttp,
+        status_esperado: u16,
+    ) -> Result<(), ErroSereno> {
+        let resposta = self
+            .porta
+            .executar(pedido)
+            .await
+            .map_err(ErroSereno::Transporte)?;
+        self.conferir_status(resposta.status, &resposta.corpo, status_esperado)
+    }
+
+    /// Confere o status: o esperado passa; qualquer outro vira o
+    /// erro nomeado do envelope (ou `Protocolo`, se nem envelope
+    /// há).
+    fn conferir_status(
+        &mut self,
+        status: u16,
+        corpo: &str,
+        esperado: u16,
+    ) -> Result<(), ErroSereno> {
+        if status == esperado {
+            return Ok(());
+        }
+        Err(self.erro_de_resposta(status, corpo))
+    }
+
+    /// Monta o erro de uma resposta fora do status esperado, a
+    /// partir do envelope do contrato. Efeito nomeado: um
+    /// `sessao-invalida` **mata a sessão local** — token revogado
+    /// ou expirado não ressuscita, e a próxima chamada nem sai
+    /// (decisão 7 da spec de implementação).
+    fn erro_de_resposta(&mut self, status: u16, corpo: &str) -> ErroSereno {
+        match serde_json::from_str::<EnvelopeErro>(corpo) {
+            Ok(envelope) => {
+                let erro = ErroApi {
+                    status,
+                    codigo: envelope.erro.codigo,
+                    mensagem: envelope.erro.mensagem,
+                    escopo_faltante: envelope.erro.escopo_faltante,
+                };
+                if erro.codigo == CodigoErro::SessaoInvalida {
+                    self.sessao = None;
+                    self.eventos = None;
+                }
+                ErroSereno::Api(erro)
+            }
+            Err(_) => ErroSereno::Protocolo(format!(
+                "status {status} sem o envelope de erro do contrato"
+            )),
+        }
     }
 }
