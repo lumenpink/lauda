@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>sonda do Cochicho (iframe)</title>
+</head>
+<body>
+<p id="estado">sonda carregando…</p>
+<button id="btn-saa" type="button">Pedir acesso ao armazenamento da origem</button>
+<script>
+  // A sonda mede o IndexedDB desta origem neste contexto: é o
+  // mesmo armazenamento onde o device OMEMO do modo direto
+  // mora (spec de desenho, §8). O driver lê e escreve por
+  // `window.__sonda`.
+  const DB = "cochicho-bancada";
+  const LOJA = "kv";
+
+  function abrirDb() {
+    return new Promise((resolve, reject) => {
+      const pedido = indexedDB.open(DB, 1);
+      pedido.onupgradeneeded = () => pedido.result.createObjectStore(LOJA);
+      pedido.onsuccess = () => resolve(pedido.result);
+      pedido.onerror = () => reject(pedido.error);
+    });
+  }
+
+  async function escrever(chave, valor) {
+    const db = await abrirDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(LOJA, "readwrite");
+      tx.objectStore(LOJA).put(valor, chave);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function ler(chave) {
+    const db = await abrirDb();
+    return new Promise((resolve, reject) => {
+      const pedido = db.transaction(LOJA, "readonly").objectStore(LOJA).get(chave);
+      pedido.onsuccess = () => resolve(pedido.result === undefined ? null : pedido.result);
+      pedido.onerror = () => reject(pedido.error);
+    });
+  }
+
+  window.__sonda = { escrever, ler };
+  window.__saa = { estado: "nao-pedido" };
+
+  // A concessão é pedida no gesto — o clique é o gesto que o
+  // driver dispara via CDP, como o da usuária.
+  document.getElementById("btn-saa").addEventListener("click", async () => {
+    try {
+      await document.requestStorageAccess();
+      window.__saa = { estado: "concedido" };
+    } catch (erro) {
+      window.__saa = { estado: "negado", erro: String((erro && erro.name) || erro) };
+    }
+  });
+
+  document.getElementById("estado").textContent = "sonda pronta";
+</script>
+</body>
+</html>

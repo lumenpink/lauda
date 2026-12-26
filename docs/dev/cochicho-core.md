@@ -434,20 +434,49 @@ credencial é por casca. O mapa completo:
 | Autônomo (PWA) | Página própria, origem do Cochicho | A do Cochicho | Um device | Login próprio (§11) | Origem única e dela: o device mais estável do modo direto |
 | Embutido em site dela | In-page | A do site anfitrião | Um device **por site** | Anfitrião confiável injeta, ou login próprio | Cada site é uma origem: embutir em dois sites = dois devices (§13.6 aceita isso em vez de sincronizar) |
 | Embutido em site de terceiro | In-page | A do terceiro | Um device por site, **na casa do terceiro** | Idem | Modelo de confiança recusado como recomendação (§10, §13.10): o anfitrião alcança chave, token e texto claro. Existe porque a Lumen decidiu os dois modos [D — 21229]; a recomendação registrada é iframe |
-| Embutido em site de terceiro | **Iframe**, servido da origem do Cochicho | A do Cochicho | Um device só | Login próprio dentro do iframe; anfitrião nunca vê senha/token [M] | O anfitrião ganha a janela, não as chaves [D — 21216]. Integração com a página só via `postMessage` (tema, altura, abrir conversa) [M] |
+| Embutido em site de terceiro | **Iframe**, servido da origem do Cochicho | A do Cochicho (particionada por site anfitrião em contexto de terceiro — veredito abaixo) | Um device **por site anfitrião** em contexto de terceiro; um device só em primeira parte | Login próprio dentro do iframe; anfitrião nunca vê senha/token [M] | O anfitrião ganha a janela, não as chaves [D — 21216]. Integração com a página só via `postMessage` (tema, altura, abrir conversa) [M] |
 
-**Ressalva viva (verificação pendente, não presunção):** navegadores
-atuais **particionam** o armazenamento de contextos de terceiro — um
-iframe da origem do Cochicho dentro de um site de terceiro pode
-receber um IndexedDB particionado por (origem do Cochicho × site
-anfitrião), e aí o "um device só" da última linha vira um device por
-anfitrião mesmo no iframe. O desenho se sustenta nos dois desfechos
-(o device por anfitrião é o comportamento degradado, não um
-vazamento), mas qual deles acontece é **fato a provar em bancada**
-no ticket de implementação do embutido (com e sem Storage Access
-API), e a documentação da casca declara o resultado. Registrar aqui
-é pra ninguém prometer "um device só em todo lugar" antes da prova
-— o mapa [M] afirma o desenho; esta spec acrescenta a condição.
+**Veredito medido (lauda#273, 2026-12-26 — adendo que resolve a
+ressalva que esta seção carregava):** a bancada do lauda#273
+(Chromium 161 real, dirigido por CDP, três origens locais
+distintas; instrumento e valores em
+`cochicho-cascas/bancada-particionamento/`, `RESULTADO.md`)
+provou o desfecho que era hipótese:
+
+- O IndexedDB da origem do Cochicho dentro de um iframe de
+  terceiro **é particionado** por (site anfitrião × origem): a
+  escrita feita no iframe não aparece na origem em primeira
+  parte, nem no mesmo iframe embutido por um segundo
+  anfitrião; dentro da própria partição, a leitura é
+  consistente (o iframe lê o que gravou). O "um device só" da
+  última linha **não se sustenta em contexto de terceiro**: o
+  comportamento medido é um device por site anfitrião — o
+  "comportamento degradado" que esta spec previa, operando
+  como o caso normal, sem vazamento entre sites.
+- A concessão da **Storage Access API**, pedida num gesto real
+  e concedida, **não troca o balde do IndexedDB**: depois da
+  recarga, o iframe continua lendo a partição original (a
+  escrita pré-concessão aparece ao lado da pós-concessão) e
+  nada do que ele grava aparece em primeira parte. Neste
+  navegador, a API concede **cookies**, não o armazenamento da
+  origem. A concessão entra na casca como continuidade de
+  sessão — nunca como promessa de device.
+- `document.hasStorageAccess()` respondeu `true` durante toda
+  a bancada, com o IndexedDB particionado: **não é sonda da
+  partição** (mede acesso a cookies). A casca não pode escolher
+  a promessa de device por essa resposta; a declaração sai do
+  contexto (embutido × janela de topo).
+
+A decisão que os dados sustentam, e que a casca iframe
+implementa (lauda#273): em qualquer contexto de terceiro, a
+promessa é **um device por site anfitrião**, com ou sem
+concessão, e a casca **recusa** prometer device único via
+concessão. Onde o navegador der mais que o piso medido, o
+device funciona do mesmo jeito — a promessa é piso, não teto.
+Firefox e Safari seguem **documentados, não medidos** (o
+Firefox particiona o armazenamento por origem de topo; o
+Safari bloqueia armazenamento de terceiro fora da mesma API):
+os dois estatutos ficam separados, aqui e na bancada.
 
 ## 10. Modelo de confiança por modo
 
@@ -515,7 +544,10 @@ Modelo Converse.js [D — 21211], com os dois acréscimos dela:
   (a) o ciclo OMEMO completo **no navegador** contra servidor real
   (a cripto compila pra WASM [M]; rodar com entropia e armazenamento
   reais é a prova que falta); (b) a partição de armazenamento do
-  iframe de terceiros (§9); (c) a crate `sasl` em wasm32 (§5.1).
+  iframe de terceiros (§9) — **provada no lauda#273**, com o
+  veredito registrado na §9 (bancada com Chromium real; Firefox e
+  Safari documentados, não medidos); (c) a crate `sasl` em wasm32
+  (§5.1).
   As três estão nomeadas aqui pra nascerem como critérios dos
   tickets de implementação, não como descobertas no meio deles.
 - **Repo e Dia Zero do Cochicho**: o Cochicho ainda não tem repo

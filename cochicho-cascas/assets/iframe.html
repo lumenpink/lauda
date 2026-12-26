@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cochicho — embutido (iframe)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 0.8rem; font-family: monospace; background: #f4efe6; color: #0a0a0a; }
+  body.escuro { background: #14161a; color: #ececec; }
+  h1 { font-size: 1.05rem; margin: 0 0 0.3rem; }
+  .declaracao { border: 1px solid #999; padding: 0.5rem 0.7rem; margin: 0.5rem 0; overflow-wrap: anywhere; }
+  #cochicho { border: 1px dashed #999; padding: 0.8rem; min-height: 8rem; }
+  button { font: inherit; padding: 0.45rem 0.9rem; cursor: pointer; margin-top: 0.5rem; }
+  form { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
+  form input { flex: 1 1 10rem; min-width: 0; font: inherit; padding: 0.45rem; }
+  label { display: block; font-size: 0.8rem; margin-top: 0.4rem; }
+</style>
+</head>
+<body>
+  <h1>Cochicho</h1>
+  <p class="declaracao">Modo direto no iframe: quem cifra é este navegador, na origem do Cochicho — o anfitrião ganha a janela, não as chaves.</p>
+  <p class="declaracao" id="declaracao-armazenamento">Conferindo o armazenamento desta janela…</p>
+  <p id="estado-sessao"></p>
+  <button id="btn-concessao" type="button" hidden>Permitir a sessão contínua neste site</button>
+
+  <div id="cochicho">
+    <strong>Prévia da casca.</strong> Login e device vivem nesta
+    origem; o anfitrião não injeta nada aqui dentro. A entrada,
+    por enquanto, é o login próprio da casca:
+    <form id="login" autocomplete="off">
+      <div>
+        <label for="jid">JID</label>
+        <input id="jid" name="jid" type="text" placeholder="voce@lumen.pink">
+      </div>
+      <div>
+        <label for="senha">Senha</label>
+        <input id="senha" name="senha" type="password">
+      </div>
+      <button type="submit">Entrar</button>
+    </form>
+    <p id="conversa-pedida"></p>
+  </div>
+
+<script>
+  // A configuração de montagem (spec de desenho, §3.2). No
+  // iframe, a origem das credenciais é sempre o login próprio:
+  // anfitrião não injeta nada aqui dentro (§9).
+  const config = {
+    backend: "direto",
+    endpoint: null,
+    credenciais: "login-proprio",
+    tema: { rotulo: "cochicho", escuro: false },
+    conta: "",
+  };
+
+  // O anfitrião esperado vem declarado na URL de embutir
+  // (?anfitriao=<origem>): é contra ele — igualdade exata, sem
+  // curinga — que as mensagens são conferidas, nos dois
+  // sentidos (protocolo.rs).
+  const origemAnfitriao = new URLSearchParams(location.search).get("anfitriao");
+
+  function enviar(mensagem) {
+    if (origemAnfitriao && window.parent !== window) {
+      // O fio do protocolo é JSON em texto (protocolo.rs).
+      window.parent.postMessage(JSON.stringify(mensagem), origemAnfitriao);
+    }
+  }
+
+  // A declaração de armazenamento sai do contexto, não de
+  // sonda: o estudo do lauda#273 mediu que
+  // document.hasStorageAccess() NÃO enxerga a partição do
+  // IndexedDB (responde pelo acesso a cookies) — embutido, o
+  // device é por site anfitrião, com ou sem concessão; em
+  // janela de topo, é o da origem.
+  const declaracao = document.getElementById("declaracao-armazenamento");
+  const estadoSessao = document.getElementById("estado-sessao");
+  const botaoConcessao = document.getElementById("btn-concessao");
+  const embutido = window.parent !== window;
+
+  if (embutido) {
+    declaracao.textContent =
+      "Neste site, o Cochicho guarda um device separado por site anfitrião: o armazenamento é particionado por site, e os contatos veem um device para cada site onde o Cochicho está embutido.";
+    botaoConcessao.hidden = !document.requestStorageAccess;
+  } else {
+    declaracao.textContent =
+      "O device mora na origem do Cochicho: um device só, o mesmo em qualquer site.";
+  }
+
+  // A política da casca: o pedido de armazenamento persistente
+  // é na abertura, sobre o balde onde o device de fato vive.
+  if (navigator.storage && navigator.storage.persist) {
+    navigator.storage.persist();
+  }
+
+  // hasStorageAccess informa a sessão (cookies), e é só isso
+  // que a linha abaixo afirma — nunca a promessa de device.
+  if (document.hasStorageAccess) {
+    document.hasStorageAccess().then((tem) => {
+      estadoSessao.textContent = tem
+        ? "Sessão com acesso ao armazenamento da origem (cookies)."
+        : "Sessão sem acesso ao armazenamento da origem (cookies).";
+    });
+  }
+
+  // A concessão é pedida no gesto da usuária — nunca sozinha.
+  // Ela dá continuidade à sessão neste site; o device continua
+  // separado por site, e a página diz isso em vez de prometer
+  // fusão que a plataforma não entrega (veredito do estudo).
+  botaoConcessao.addEventListener("click", () => {
+    document.requestStorageAccess().then(
+      () => {
+        estadoSessao.textContent =
+          "Concessão dada: a sessão ganha continuidade neste site. O device continua separado por site — a concessão não funde os devices.";
+        botaoConcessao.hidden = true;
+      },
+      () => {
+        estadoSessao.textContent = "Concessão não dada neste site.";
+      }
+    );
+  });
+
+  // A integração com a página é só postMessage (decisão 5):
+  // tema e abrir-conversa entram; pronto e altura saem.
+  window.addEventListener("message", (evento) => {
+    if (!origemAnfitriao || evento.origin !== origemAnfitriao) {
+      return;
+    }
+    let mensagem;
+    try {
+      mensagem = JSON.parse(evento.data);
+    } catch {
+      return; // tipo desconhecido ou JSON inválido: erro nomeado no protocolo, nunca aceite silencioso
+    }
+    if (mensagem.tipo === "tema") {
+      document.body.classList.toggle("escuro", Boolean(mensagem.escuro));
+      config.tema = { rotulo: String(mensagem.rotulo || "cochicho"), escuro: Boolean(mensagem.escuro) };
+    } else if (mensagem.tipo === "abrir-conversa") {
+      document.getElementById("conversa-pedida").textContent =
+        "O anfitrião pediu a conversa com " + String(mensagem.jid || "") + ".";
+    }
+  });
+
+  // A altura acompanha o conteúdo, pra janela do anfitrião
+  // acompanhar junto.
+  new ResizeObserver(() => {
+    enviar({ tipo: "altura", px: document.body.scrollHeight });
+  }).observe(document.body);
+
+  enviar({ tipo: "pronto" });
+
+  document.getElementById("login").addEventListener("submit", (evento) => {
+    evento.preventDefault();
+  });
+</script>
+<script src="cochicho.js"></script>
+<script>
+  if (window.Cochicho) {
+    Cochicho.montar(document.getElementById('cochicho'), config);
+  }
+</script>
+</body>
+</html>

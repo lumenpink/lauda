@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cochicho — cliente autônomo</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icones/cochicho-192.png">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 1rem; font-family: monospace; background: #f4efe6; color: #0a0a0a; }
+  main { max-width: 62rem; margin: 0 auto; }
+  h1 { font-size: 1.3rem; margin: 0 0 0.3rem; }
+  .declaracao { border: 1px solid #999; padding: 0.5rem 0.7rem; margin: 0.5rem 0; overflow-wrap: anywhere; }
+  .estado { border: 2px solid #dc143c; color: #dc143c; padding: 0.5rem 0.7rem; font-weight: bold; margin: 0.8rem 0; }
+  #cochicho { border: 1px dashed #999; padding: 0.8rem; min-height: 10rem; }
+  form { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
+  form input { flex: 1 1 12rem; min-width: 0; font: inherit; padding: 0.45rem; }
+  form button { font: inherit; padding: 0.45rem 0.9rem; cursor: pointer; }
+  label { display: block; font-size: 0.8rem; margin-top: 0.4rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Cochicho</h1>
+  <p>Cliente autônomo: esta página é a origem do Cochicho, instalável como PWA.</p>
+
+  <p class="declaracao">Modo direto: quem cifra é este navegador — o device OMEMO mora aqui e a chave não sai dele.</p>
+  <p class="declaracao">O device mora na origem do Cochicho: um device só, neste navegador.</p>
+
+  <p class="estado" id="estado-conexao">Sem conexão: a casca abre do esqueleto, mas a conversa exige conexão — nada aqui finge histórico nem envio offline.</p>
+
+  <div id="cochicho">
+    <strong>Prévia da casca.</strong> O componente monta neste elemento
+    quando o bundle do Cochicho está servido; a sessão ao vivo é a
+    fiação que pousa sobre ele. A entrada, por enquanto, é o login
+    próprio da casca:
+    <form id="login" autocomplete="off">
+      <div>
+        <label for="jid">JID</label>
+        <input id="jid" name="jid" type="text" placeholder="voce@lumen.pink">
+      </div>
+      <div>
+        <label for="senha">Senha</label>
+        <input id="senha" name="senha" type="password">
+      </div>
+      <button type="submit">Entrar</button>
+    </form>
+    <p>A credencial desta casca segue o padrão declarado dela
+    (sessão injetada ou login lembrado); o estado do device é
+    outro assunto e continua persistido pela porta do núcleo.</p>
+  </div>
+</main>
+
+<script>
+  // A configuração de montagem (spec de desenho, §3.2): backend,
+  // origem das credenciais, tema e conta — a casca monta, o
+  // componente só lê.
+  const config = {
+    backend: "direto",
+    endpoint: null,
+    credenciais: "login-proprio",
+    tema: { rotulo: "cochicho", escuro: false },
+    conta: "",
+  };
+
+  // Armazenamento persistente (§8.3): a casca autônoma pede na
+  // abertura — evicção é morte do device, e a promessa reduz o
+  // risco onde a plataforma permite.
+  if (navigator.storage && navigator.storage.persist) {
+    navigator.storage.persist();
+  }
+
+  // O esqueleto offline: o service worker serve esta casca do
+  // cache; o resto é rede-sempre.
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js");
+  }
+
+  document.getElementById("login").addEventListener("submit", (evento) => {
+    evento.preventDefault();
+    document.getElementById("estado-conexao").textContent =
+      "Prévia: o login ao vivo entra com a fiação da sessão sobre o componente.";
+  });
+</script>
+<script src="cochicho.js"></script>
+<script>
+  // O contrato de montagem único (decisão 3): o mesmo bundle, a
+  // mesma entrada, o mesmo elemento das outras embalagens.
+  if (window.Cochicho) {
+    Cochicho.montar(document.getElementById('cochicho'), config);
+  }
+</script>
+</body>
+</html>
