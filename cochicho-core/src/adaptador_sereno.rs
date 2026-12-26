@@ -20,7 +20,7 @@ use jid::BareJid;
 use serde::Deserialize;
 
 use crate::sereno::{
-    Casca, CodigoErro, Cobertura, Confianca, ConfiancaPedido, Contato, Conversa, Dispositivo,
+    Casca, Cobertura, CodigoErro, Confianca, ConfiancaPedido, Contato, Conversa, Dispositivo,
     DispositivoContato, DispositivoProprio, EmissaoPedido, EnvelopeErro, EnvioPedido, Escopo,
     EstadoMensagem, Evento, LeituraPedido, Mensagem, PaginaMensagens, Presenca, Sala, SessaoCriada,
     SessaoRenovada, SessaoResumo, TipoEvento,
@@ -129,7 +129,10 @@ pub trait PortaHttp {
 
     /// Abre um pedido em fluxo (o SSE): devolve o status e o canal
     /// de pedaços, sem esperar o corpo.
-    async fn abrir_fluxo(&mut self, pedido: PedidoHttp) -> Result<RespostaFluxo<Self::Fluxo>, ErroHttp>;
+    async fn abrir_fluxo(
+        &mut self,
+        pedido: PedidoHttp,
+    ) -> Result<RespostaFluxo<Self::Fluxo>, ErroHttp>;
 }
 
 /// O erro da API já interpretado: o envelope do contrato
@@ -647,7 +650,11 @@ impl<P: PortaHttp> ClienteSereno<P> {
 
     /// Marca a conversa lida até a mensagem indicada (escopo
     /// `leitura`; a leitura é da conta, não da sessão).
-    pub async fn marcar_lida(&mut self, conversa: &BareJid, ate_id: &str) -> Result<(), ErroSereno> {
+    pub async fn marcar_lida(
+        &mut self,
+        conversa: &BareJid,
+        ate_id: &str,
+    ) -> Result<(), ErroSereno> {
         let recurso = format!(
             "v1/conversas/{}/leitura",
             codificar_segmento(&conversa.to_string())
@@ -797,18 +804,17 @@ impl<P: PortaHttp> ClienteSereno<P> {
     /// desconhecido é `EventoSessao::Desconhecido`, sem derrubar o
     /// fluxo.
     fn interpretar(&self, cru: EventoCruSse) -> Result<EventoSessao, ErroSereno> {
-        let evento: Evento = serde_json::from_str(&cru.dados).map_err(|e| {
-            ErroSereno::Protocolo(format!("evento fora do contrato: {e}"))
-        })?;
+        let evento: Evento = serde_json::from_str(&cru.dados)
+            .map_err(|e| ErroSereno::Protocolo(format!("evento fora do contrato: {e}")))?;
         let tipo = evento.tipo.texto().to_owned();
         let dados = evento.dados;
         let fora_da_forma = |e: serde_json::Error| {
             ErroSereno::Protocolo(format!("dados do evento {tipo} fora da forma: {e}"))
         };
         Ok(match evento.tipo {
-            TipoEvento::MensagemNova => EventoSessao::MensagemNova(
-                serde_json::from_value(dados).map_err(fora_da_forma)?,
-            ),
+            TipoEvento::MensagemNova => {
+                EventoSessao::MensagemNova(serde_json::from_value(dados).map_err(fora_da_forma)?)
+            }
             TipoEvento::MensagemEstado => {
                 let carga: MensagemEstadoDados =
                     serde_json::from_value(dados).map_err(fora_da_forma)?;
@@ -859,11 +865,7 @@ impl<P: PortaHttp> ClienteSereno<P> {
     /// A URL completa de um recurso (`v1/...`) sob a base da
     /// configuração.
     fn url(&self, recurso: &str) -> String {
-        format!(
-            "{}/{}",
-            self.config.url_base.trim_end_matches('/'),
-            recurso
-        )
+        format!("{}/{}", self.config.url_base.trim_end_matches('/'), recurso)
     }
 
     /// Monta um pedido autenticado: `Origin` sempre (o vínculo é
@@ -914,9 +916,8 @@ impl<P: PortaHttp> ClienteSereno<P> {
             .await
             .map_err(ErroSereno::Transporte)?;
         self.conferir_status(resposta.status, &resposta.corpo, status_esperado)?;
-        serde_json::from_str(&resposta.corpo).map_err(|e| {
-            ErroSereno::Protocolo(format!("resposta fora do contrato: {e}"))
-        })
+        serde_json::from_str(&resposta.corpo)
+            .map_err(|e| ErroSereno::Protocolo(format!("resposta fora do contrato: {e}")))
     }
 
     /// Executa um pedido comum cuja resposta é só o status (204).

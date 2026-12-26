@@ -421,7 +421,12 @@ pub fn instante_unix(texto: &str) -> Option<i64> {
     if bytes.len() < 20 {
         return None;
     }
-    if bytes[4] != b'-' || bytes[7] != b'-' || bytes[10] != b'T' || bytes[13] != b':' || bytes[16] != b':' {
+    if bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
         return None;
     }
     let ano = numero(bytes, 0, 4)?;

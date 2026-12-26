@@ -36,9 +36,11 @@ pub const FP_SERENO: &str =
 pub const FP_OUTRO_DEVICE: &str =
     "99998888 77776666 55554444 33332222 11110000 ffffeeee ddddcccc bbbbaaaa";
 /// Fingerprint do device 111 da Ana (forma válida, 8×8).
-pub const FP_ANA_1: &str = "01234567 89abcdef 01234567 89abcdef 01234567 89abcdef 01234567 89abcdef";
+pub const FP_ANA_1: &str =
+    "01234567 89abcdef 01234567 89abcdef 01234567 89abcdef 01234567 89abcdef";
 /// Fingerprint do device 222 da Ana.
-pub const FP_ANA_2: &str = "fedcba98 76543210 fedcba98 76543210 fedcba98 76543210 fedcba98 76543210";
+pub const FP_ANA_2: &str =
+    "fedcba98 76543210 fedcba98 76543210 fedcba98 76543210 fedcba98 76543210";
 
 /// JID da conversa semeada com mensagens.
 pub const JID_ANA: &str = "ana@lumen.pink";
@@ -344,14 +346,14 @@ impl ApiSerenoFalsa {
         if origem != sessao.origem {
             return Err(erro_json(403, CodigoErro::OrigemDivergente, None));
         }
-        if let Some(escopo) = escopo {
-            if !sessao.escopos.iter().any(|e| e == escopo.texto()) {
-                return Err(erro_json(
-                    403,
-                    CodigoErro::TokenEscopoInsuficiente,
-                    Some(escopo),
-                ));
-            }
+        if let Some(escopo) = escopo
+            && !sessao.escopos.iter().any(|e| e == escopo.texto())
+        {
+            return Err(erro_json(
+                403,
+                CodigoErro::TokenEscopoInsuficiente,
+                Some(escopo),
+            ));
         }
         Ok(indice)
     }
@@ -455,9 +457,7 @@ impl ApiSerenoFalsa {
                                 criada_em: "2026-12-25T10:00:00Z".to_owned(),
                                 ultimo_uso_em: None,
                                 expira_em: "2027-01-24T10:00:00Z".to_owned(),
-                                revogada_em: s
-                                    .revogada
-                                    .then(|| "2026-12-25T11:00:00Z".to_owned()),
+                                revogada_em: s.revogada.then(|| "2026-12-25T11:00:00Z".to_owned()),
                             })
                             .collect();
                         ok_json(200, &lista)

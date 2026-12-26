@@ -45,10 +45,7 @@ fn montar_lauda() -> (ApiSerenoFalsa, ClienteSereno<ApiSerenoFalsa>) {
     montar(Casca::Lauda, ORIGEM_LAUDA)
 }
 
-fn emitir(
-    cliente: &mut ClienteSereno<ApiSerenoFalsa>,
-    escopos: &[Escopo],
-) -> SessaoCriada {
+fn emitir(cliente: &mut ClienteSereno<ApiSerenoFalsa>, escopos: &[Escopo]) -> SessaoCriada {
     executar(cliente.emitir_sessao(OIDC_BOM, escopos)).expect("emissão deve funcionar")
 }
 
@@ -91,10 +88,7 @@ fn enums_conhecidas_fazem_ida_e_volta() {
         (CodigoErro::MensagemVazia, "mensagem-vazia"),
         (CodigoErro::MensagemMuitoGrande, "mensagem-muito-grande"),
         (CodigoErro::ConfiancaInvalida, "confianca-invalida"),
-        (
-            CodigoErro::EmissaoNaoConfigurada,
-            "emissao-nao-configurada",
-        ),
+        (CodigoErro::EmissaoNaoConfigurada, "emissao-nao-configurada"),
     ];
     for (codigo, texto) in casos {
         assert_eq!(codigo.texto(), texto);
@@ -193,10 +187,7 @@ fn instante_unix_converte_datas_conhecidas() {
     assert_eq!(instante_unix("1970-01-01T00:00:00Z"), Some(0));
     assert_eq!(instante_unix("2000-01-01T00:00:00Z"), Some(946_684_800));
     assert_eq!(instante_unix("2024-02-29T12:00:00Z"), Some(1_709_208_000));
-    assert_eq!(
-        instante_unix("2026-12-25T10:03:00Z"),
-        Some(1_798_192_980)
-    );
+    assert_eq!(instante_unix("2026-12-25T10:03:00Z"), Some(1_798_192_980));
     // Fração de segundo não muda o segundo.
     assert_eq!(
         instante_unix("2026-12-25T10:03:00.987Z"),
@@ -410,9 +401,7 @@ fn mensagens_paginam_por_cursor_e_ilegivel_tem_estagio() {
         "sem-slot-pro-nosso-device"
     );
     assert!(
-        api.ultimo_pedido()
-            .recurso()
-            .contains("antes_de=m2"),
+        api.ultimo_pedido().recurso().contains("antes_de=m2"),
         "o cursor vai na consulta: {}",
         api.ultimo_pedido().recurso()
     );
@@ -485,8 +474,8 @@ fn enviar_recusa_vazio_e_muito_grande() {
         "{erro}"
     );
     let grande = "x".repeat(64 * 1024 + 1);
-    let erro = executar(cliente.enviar_mensagem(&jid(JID_ANA), &grande))
-        .expect_err("muito grande recusa");
+    let erro =
+        executar(cliente.enviar_mensagem(&jid(JID_ANA), &grande)).expect_err("muito grande recusa");
     assert!(
         matches!(&erro, ErroSereno::Api(e) if e.codigo == CodigoErro::MensagemMuitoGrande),
         "{erro}"
@@ -754,12 +743,25 @@ fn eventos_tipados_em_sequencia() {
     );
     let evento = executar(cliente.proximo_evento()).expect("evento 4");
     assert!(
-        matches!(&evento, EventoSessao::ConfiancaMudanca { device_id: 111, confianca: Confianca::Verificada, .. }),
+        matches!(
+            &evento,
+            EventoSessao::ConfiancaMudanca {
+                device_id: 111,
+                confianca: Confianca::Verificada,
+                ..
+            }
+        ),
         "{evento:?}"
     );
     let evento = executar(cliente.proximo_evento()).expect("evento 5");
     assert!(
-        matches!(&evento, EventoSessao::SerenoConexao { conectado: true, .. }),
+        matches!(
+            &evento,
+            EventoSessao::SerenoConexao {
+                conectado: true,
+                ..
+            }
+        ),
         "{evento:?}"
     );
     // O fluxo acabou: a queda é nomeada, não um evento inventado.
@@ -783,7 +785,10 @@ fn evento_desconhecido_nao_derruba_o_fluxo() {
         "{evento:?}"
     );
     let evento = executar(cliente.proximo_evento()).expect("o fluxo segue");
-    assert!(matches!(evento, EventoSessao::MensagemNova(_)), "{evento:?}");
+    assert!(
+        matches!(evento, EventoSessao::MensagemNova(_)),
+        "{evento:?}"
+    );
 }
 
 #[test]
@@ -807,7 +812,10 @@ fn reconexao_retoma_do_ultimo_cursor() {
     executar(cliente.proximo_evento()).expect("evento 1");
     executar(cliente.proximo_evento()).expect("evento 2");
     executar(cliente.fechar_eventos());
-    api.semear_evento("presenca.mudanca", json!({"jid": JID_BETO, "presenca": {"estado": "disponivel", "texto": null}}));
+    api.semear_evento(
+        "presenca.mudanca",
+        json!({"jid": JID_BETO, "presenca": {"estado": "disponivel", "texto": null}}),
+    );
     executar(cliente.abrir_eventos()).expect("fluxo reabre");
     let pedido = api.ultimo_pedido();
     assert_eq!(pedido.cabecalho("Last-Event-ID"), Some("ev-2"));
@@ -857,7 +865,8 @@ fn abrir_eventos_com_token_revogado_devolve_o_envelope() {
 #[test]
 fn parser_monta_frames_de_pedacos_e_ignora_comentarios() {
     let mut analisador = AnalisadorSse::new();
-    let frame = ": comentário\r\nid: ev-1\r\nevent: mensagem.nova\r\ndata: {\"a\":\r\ndata: 1}\r\n\r\n";
+    let frame =
+        ": comentário\r\nid: ev-1\r\nevent: mensagem.nova\r\ndata: {\"a\":\r\ndata: 1}\r\n\r\n";
     let mut eventos = Vec::new();
     for caractere in frame.chars() {
         eventos.extend(analisador.empurrar(&caractere.to_string()));
@@ -917,11 +926,23 @@ fn instante_unix_nas_fronteiras() {
 fn instante_unix_fusos_nas_fronteiras() {
     // Deslocamento com minutos: pega a aritmética hh*3600 + mm*60
     // inteira (com mm = 0 os mutantes se escondiam).
-    assert_eq!(instante_unix("2026-12-25T10:03:00+05:30"), Some(1_798_173_180));
-    assert_eq!(instante_unix("2026-12-25T06:33:00-03:30"), Some(1_798_192_980));
+    assert_eq!(
+        instante_unix("2026-12-25T10:03:00+05:30"),
+        Some(1_798_173_180)
+    );
+    assert_eq!(
+        instante_unix("2026-12-25T06:33:00-03:30"),
+        Some(1_798_192_980)
+    );
     // Fronteiras válidas do deslocamento.
-    assert_eq!(instante_unix("2026-12-25T10:03:00+23:59"), Some(1_798_106_640));
-    assert_eq!(instante_unix("2026-12-25T10:03:00+00:59"), Some(1_798_189_440));
+    assert_eq!(
+        instante_unix("2026-12-25T10:03:00+23:59"),
+        Some(1_798_106_640)
+    );
+    assert_eq!(
+        instante_unix("2026-12-25T10:03:00+00:59"),
+        Some(1_798_189_440)
+    );
     // Fora da faixa e fora da forma.
     for texto in [
         "2026-12-25T10:03:00+24:00",
@@ -934,7 +955,10 @@ fn instante_unix_fusos_nas_fronteiras() {
     }
     // Fração seguida de fuso: o cursor depois da fração é onde o
     // sinal mora (mutante lia o `:` três casas antes).
-    assert_eq!(instante_unix("2026-12-25T10:03:00.5+02:00"), Some(1_798_185_780));
+    assert_eq!(
+        instante_unix("2026-12-25T10:03:00.5+02:00"),
+        Some(1_798_185_780)
+    );
 }
 
 #[test]
@@ -962,5 +986,8 @@ fn fechar_eventos_encerra_o_fluxo() {
     // Fechado de verdade: o próximo evento é o canal fechado, não
     // o segundo evento da fila.
     let erro = executar(cliente.proximo_evento()).unwrap_err();
-    assert!(matches!(erro, ErroSereno::Transporte(ErroHttp::CanalFechado)), "{erro:?}");
+    assert!(
+        matches!(erro, ErroSereno::Transporte(ErroHttp::CanalFechado)),
+        "{erro:?}"
+    );
 }
