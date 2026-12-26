@@ -9,8 +9,8 @@ use cochicho_core::sessao::{
 };
 use cochicho_ui::{
     BackendCochicho, Cochicho, ConfigCochicho, ErroEndpoint, InstantaneaCochicho,
-    OrigemCredenciais, OrigemEndpoint, TemaCasca, formatar_fingerprint, resolver_endpoint,
-    texto_modelo_confianca,
+    OrigemCredenciais, OrigemEndpoint, TemaCasca, fio_visivel, formatar_fingerprint,
+    instantanea_demonstracao, resolver_endpoint, texto_modelo_confianca,
 };
 use dioxus::prelude::*;
 use jid::BareJid;
@@ -161,6 +161,54 @@ fn render_traz_fingerprints_e_confianca() {
     assert!(html.contains("não verificado"), "{html}");
     assert!(html.contains("verificado"), "{html}");
     assert!(html.contains("navegador"), "{html}");
+}
+
+#[test]
+fn demonstracao_abre_a_conversa_um_a_um_nao_a_sala() {
+    let inst = instantanea_demonstracao();
+    assert_eq!(inst.aberta, Some(jid("lab@lumen.pink")));
+    assert_eq!(inst.mensagens.len(), 3);
+    assert_eq!(inst.dispositivos.len(), 1);
+    assert_eq!(inst.proprios_dispositivos.len(), 1);
+}
+
+#[test]
+fn fio_visivel_da_aberta_e_o_fio_dela() {
+    let inst = instantanea();
+    let locais = inst.mensagens.clone();
+    let fio = fio_visivel(&inst, Some(&jid("lab@lumen.pink")), &locais);
+    assert_eq!(fio, locais);
+}
+
+#[test]
+fn fio_visivel_de_outra_conversa_e_so_a_previa_dela() {
+    let mut inst = instantanea();
+    inst.conversas.push(Conversa {
+        id: jid("geral@conference.lumen.pink"),
+        titulo: "Sala geral".to_owned(),
+        sala: true,
+        ultima: Some(MensagemConversa {
+            id: "s1".to_owned(),
+            de: jid("lab@lumen.pink"),
+            propria: false,
+            corpo: CorpoMensagem::Texto("prévia da sala".to_owned()),
+            instante_unix: 1_765_999_000,
+        }),
+        nao_lidas: 0,
+    });
+    let fio = fio_visivel(
+        &inst,
+        Some(&jid("geral@conference.lumen.pink")),
+        &inst.mensagens.clone(),
+    );
+    assert_eq!(fio.len(), 1);
+    assert_eq!(fio[0].id, "s1");
+}
+
+#[test]
+fn fio_visivel_sem_selecao_e_vazio() {
+    let inst = instantanea();
+    assert!(fio_visivel(&inst, None, &inst.mensagens).is_empty());
 }
 
 #[test]

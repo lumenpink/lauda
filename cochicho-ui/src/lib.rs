@@ -14,7 +14,7 @@ use cochicho_core::sessao::{
 };
 use jid::BareJid;
 
-pub use componente::Cochicho;
+pub use componente::{Cochicho, fio_visivel};
 
 /// O backend que a casca escolheu (spec de desenho, §4.2): a cifra é
 /// problema do modo, nunca da chamada — mas o modelo de confiança

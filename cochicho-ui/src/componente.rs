@@ -10,7 +10,9 @@
 
 use std::collections::HashMap;
 
-use cochicho_core::sessao::{CorpoMensagem, DispositivoInfo, EstadoConfianca, EstadoConexao};
+use cochicho_core::sessao::{
+    CorpoMensagem, DispositivoInfo, EstadoConfianca, EstadoConexao, MensagemConversa,
+};
 use dioxus::prelude::*;
 use jid::BareJid;
 
@@ -79,6 +81,30 @@ fn chave_dispositivo(d: &DispositivoInfo) -> String {
     format!("{}#{}", d.jid, d.device_id)
 }
 
+/// O fio que a superfície mostra pra conversa selecionada: se ela é
+/// a conversa aberta da instantânea, o fio é o dela (com os ecos
+/// locais); se é outra, só a prévia que a lista conhece — o fio
+/// completo de outra conversa é a casca ao vivo quem busca na porta
+/// ao abrir. Função pura, separada do componente pra ser testável
+/// sem renderizar.
+pub fn fio_visivel(
+    instantanea: &InstantaneaCochicho,
+    selecionada: Option<&BareJid>,
+    locais: &[MensagemConversa],
+) -> Vec<MensagemConversa> {
+    match selecionada {
+        Some(id) if instantanea.aberta.as_ref() == Some(id) => locais.to_vec(),
+        Some(id) => instantanea
+            .conversas
+            .iter()
+            .find(|c| &c.id == id)
+            .and_then(|c| c.ultima.clone())
+            .into_iter()
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
 /// O componente do Cochicho.
 ///
 /// - `config`: a configuração montada pela casca;
@@ -97,17 +123,7 @@ pub fn Cochicho(
     let mut confiancas = use_signal(HashMap::<String, EstadoConfianca>::new);
 
     let aberta = selecionada.read().clone();
-    let fio_visivel: Vec<_> = match &aberta {
-        Some(id) if instantanea.aberta.as_ref() == Some(id) => mensagens.read().clone(),
-        Some(id) => instantanea
-            .conversas
-            .iter()
-            .find(|c| &c.id == id)
-            .and_then(|c| c.ultima.clone())
-            .into_iter()
-            .collect(),
-        None => Vec::new(),
-    };
+    let fio_visivel = fio_visivel(&instantanea, aberta.as_ref(), &mensagens.read());
     let titulo_aberta = aberta.as_ref().and_then(|id| {
         instantanea
             .conversas
