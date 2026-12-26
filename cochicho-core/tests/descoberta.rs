@@ -115,10 +115,7 @@ fn descobre_do_jrd_quando_o_xrd_esta_ausente() {
         executar(descobrir_endpoint(&mut busca, &conta())).expect("descoberta deve completar");
     assert_eq!(descoberto.websocket, WS_ESPERADO);
     assert_eq!(descoberto.bosh.as_deref(), Some(BOSH_ESPERADO));
-    assert_eq!(
-        busca.pedidos,
-        vec![URL_XRD.to_owned(), URL_JRD.to_owned()]
-    );
+    assert_eq!(busca.pedidos, vec![URL_XRD.to_owned(), URL_JRD.to_owned()]);
 }
 
 #[test]
@@ -129,10 +126,7 @@ fn status_de_erro_do_xrd_conta_como_ausencia_e_o_jrd_vale() {
     let descoberto =
         executar(descobrir_endpoint(&mut busca, &conta())).expect("descoberta deve completar");
     assert_eq!(descoberto.websocket, WS_ESPERADO);
-    assert_eq!(
-        busca.pedidos,
-        vec![URL_XRD.to_owned(), URL_JRD.to_owned()]
-    );
+    assert_eq!(busca.pedidos, vec![URL_XRD.to_owned(), URL_JRD.to_owned()]);
 }
 
 #[test]
@@ -169,8 +163,8 @@ fn documento_sem_link_nenhum_e_sem_link_compativel_sem_bosh() {
 #[test]
 fn jrd_sem_membro_links_e_documento_valido_sem_link() {
     let mut busca = BuscaFalsa::nova().com_rota(URL_JRD, ok("{}"));
-    let erro = executar(descobrir_endpoint(&mut busca, &conta()))
-        .expect_err("jrd sem links não descobre");
+    let erro =
+        executar(descobrir_endpoint(&mut busca, &conta())).expect_err("jrd sem links não descobre");
     assert_eq!(erro, ErroDescoberta::SemLinkCompativel { bosh: None });
 }
 
@@ -213,8 +207,8 @@ fn xrd_com_raiz_fora_do_namespace_e_documento_invalido() {
 #[test]
 fn jrd_malformado_e_documento_invalido() {
     let mut busca = BuscaFalsa::nova().com_rota(URL_JRD, ok("{\"links\": ["));
-    let erro = executar(descobrir_endpoint(&mut busca, &conta()))
-        .expect_err("json quebrado não descobre");
+    let erro =
+        executar(descobrir_endpoint(&mut busca, &conta())).expect_err("json quebrado não descobre");
     assert!(matches!(
         erro,
         ErroDescoberta::DocumentoInvalido {
@@ -235,10 +229,7 @@ fn ausencia_nas_duas_variantes_e_sem_documento() {
             dominio: "exemplo.org".to_owned(),
         }
     );
-    assert_eq!(
-        busca.pedidos,
-        vec![URL_XRD.to_owned(), URL_JRD.to_owned()]
-    );
+    assert_eq!(busca.pedidos, vec![URL_XRD.to_owned(), URL_JRD.to_owned()]);
 }
 
 #[test]

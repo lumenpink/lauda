@@ -254,28 +254,28 @@ fn selecionar(links: Vec<LinkDescoberto>) -> Result<EndpointDescoberto, ErroDesc
 /// Lê o XRD: raiz `XRD` no namespace da RFC 6415, filhos `Link`
 /// com `rel` e `href`. Fora dessa forma é `DocumentoInvalido`.
 fn analisar_xrd(corpo: &str) -> Result<Vec<LinkDescoberto>, ErroDescoberta> {
-    let raiz: Element = corpo.parse().map_err(|e| ErroDescoberta::DocumentoInvalido {
-        formato: FormatoDocumento::Xrd,
-        detalhe: format!("xml não parseia: {e}"),
-    })?;
+    let raiz: Element = corpo
+        .parse()
+        .map_err(|e| ErroDescoberta::DocumentoInvalido {
+            formato: FormatoDocumento::Xrd,
+            detalhe: format!("xml não parseia: {e}"),
+        })?;
     if raiz.name() != "XRD" || raiz.ns() != NS_XRD {
         return Err(ErroDescoberta::DocumentoInvalido {
             formato: FormatoDocumento::Xrd,
-            detalhe: format!(
-                "raiz <{}> fora do namespace XRD ({NS_XRD})",
-                raiz.name()
-            ),
+            detalhe: format!("raiz <{}> fora do namespace XRD ({NS_XRD})", raiz.name()),
         });
     }
     let mut links = Vec::new();
     for filho in raiz.children() {
-        if filho.name() == "Link" && filho.ns() == NS_XRD {
-            if let (Some(rel), Some(href)) = (filho.attr("rel"), filho.attr("href")) {
-                links.push(LinkDescoberto {
-                    rel: rel.to_owned(),
-                    href: href.to_owned(),
-                });
-            }
+        if filho.name() == "Link"
+            && filho.ns() == NS_XRD
+            && let (Some(rel), Some(href)) = (filho.attr("rel"), filho.attr("href"))
+        {
+            links.push(LinkDescoberto {
+                rel: rel.to_owned(),
+                href: href.to_owned(),
+            });
         }
     }
     Ok(links)
@@ -293,16 +293,20 @@ fn analisar_jrd(corpo: &str) -> Result<Vec<LinkDescoberto>, ErroDescoberta> {
             formato: FormatoDocumento::Jrd,
             detalhe: format!("json não parseia: {e}"),
         })?;
-    let objeto = valor.as_object().ok_or_else(|| ErroDescoberta::DocumentoInvalido {
-        formato: FormatoDocumento::Jrd,
-        detalhe: "o topo do documento não é um objeto".to_owned(),
-    })?;
+    let objeto = valor
+        .as_object()
+        .ok_or_else(|| ErroDescoberta::DocumentoInvalido {
+            formato: FormatoDocumento::Jrd,
+            detalhe: "o topo do documento não é um objeto".to_owned(),
+        })?;
     let mut links = Vec::new();
     if let Some(membro) = objeto.get("links") {
-        let itens = membro.as_array().ok_or_else(|| ErroDescoberta::DocumentoInvalido {
-            formato: FormatoDocumento::Jrd,
-            detalhe: "\"links\" não é um array".to_owned(),
-        })?;
+        let itens = membro
+            .as_array()
+            .ok_or_else(|| ErroDescoberta::DocumentoInvalido {
+                formato: FormatoDocumento::Jrd,
+                detalhe: "\"links\" não é um array".to_owned(),
+            })?;
         for item in itens {
             if let (Some(rel), Some(href)) = (
                 item.get("rel").and_then(serde_json::Value::as_str),
