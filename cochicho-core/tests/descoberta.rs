@@ -311,6 +311,34 @@ fn sem_explicito_o_padrao_da_casca_usa_o_descoberto() {
 }
 
 #[test]
+fn link_em_namespace_alheio_e_ignorado_mesmo_com_o_rel_certo() {
+    // Um `Link` fora do namespace XRD não é declaração host-meta,
+    // ainda que o nome do elemento e o `rel` coincidam.
+    let xrd = r#"<?xml version="1.0" encoding="UTF-8"?>
+<XRD xmlns="http://docs.oasis-open.org/ns/xri/xrd-1.0">
+  <Link xmlns="urn:namespace-alheia" rel="urn:xmpp:alt-connections:websocket" href="wss://alheio.exemplo.org/xmpp-websocket" />
+  <Link rel="urn:xmpp:alt-connections:websocket" href="wss://xmpp.exemplo.org:5281/xmpp-websocket" />
+</XRD>
+"#;
+    let mut busca = BuscaFalsa::nova().com_rota(URL_XRD, ok(xrd));
+    let descoberto =
+        executar(descobrir_endpoint(&mut busca, &conta())).expect("descoberta deve completar");
+    assert_eq!(descoberto.websocket, WS_ESPERADO);
+}
+
+#[test]
+fn a_fonte_do_erro_de_busca_e_o_erro_da_porta() {
+    use std::error::Error;
+    let erro = ErroDescoberta::Busca(ErroBusca::Dns("nxdomain".to_owned()));
+    let fonte = erro.source().expect("o erro de busca tem fonte");
+    assert_eq!(fonte.to_string(), "dns: nxdomain");
+    let sem_fonte = ErroDescoberta::SemDocumento {
+        dominio: "exemplo.org".to_owned(),
+    };
+    assert!(sem_fonte.source().is_none());
+}
+
+#[test]
 fn erros_nomeiam_o_estagio_no_display() {
     assert!(
         ErroDescoberta::SemDocumento {
