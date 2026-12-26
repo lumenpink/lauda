@@ -1,0 +1,18 @@
+[package]
+name = "cochicho-ui"
+version = "0.6.0-dev.413+20261225.9213990"
+edition = "2024"
+authors = ["Lumen <lumen@2lp.in>"]
+description = "Componente Dioxus do Cochicho: a superfície reutilizável (conversas, fio, fingerprints e confiança) que as cascas montam sobre a porta de sessão do cochicho-core"
+license = "GPL-3.0"
+
+[dependencies]
+cochicho-core = { path = "../cochicho-core" }
+dioxus = { version = "=0.7.10", default-features = false, features = ["macro", "html", "signals", "hooks", "launch", "document"] }
+jid = "0.12"
+
+[dev-dependencies]
+dioxus-ssr = "=0.7.10"
+
+[lints]
+workspace = true

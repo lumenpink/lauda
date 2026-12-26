@@ -7,6 +7,7 @@ description = "Núcleo do Cochicho, o cliente XMPP completo: as portas do núcle
 license = "GPL-3.0"
 
 [dependencies]
+async-trait = "0.1"
 base64 = "0.22"
 jid = "0.12"
 minidom = "0.19"
