@@ -11,10 +11,13 @@
 //! dividem e a casca consome ([`sessao`]), com o dublê em memória
 //! ([`sessao_memoria`]). E o **adaptador Sereno** (lauda#271): os
 //! tipos de fio da API do bouncer ([`sereno`]) e o cliente dela
-//! sobre a porta HTTP ([`adaptador_sereno`]).
+//! sobre a porta HTTP ([`adaptador_sereno`]). E a **descoberta de
+//! endpoint via host-meta** (lauda#279, [`descoberta`]), o passo da
+//! casca que resolve a URL WebSocket do domínio antes de conectar.
 
 pub mod adaptador_sereno;
 pub mod canal;
+pub mod descoberta;
 pub mod porta;
 pub mod sereno;
 pub mod sessao;
@@ -26,6 +29,10 @@ pub use adaptador_sereno::{
     EventoCruSse, EventoSessao, MetodoHttp, PedidoHttp, PortaHttp, RespostaFluxo, RespostaHttp,
 };
 pub use canal::{CanalMensagens, FabricaCanal};
+pub use descoberta::{
+    EndpointDescoberto, ErroBusca, ErroDescoberta, FormatoDocumento, PortaBusca, RespostaBusca,
+    descobrir_endpoint,
+};
 pub use porta::{ConfigConexao, ErroTransporte, EventoFio, NonzaSm, RetomadaSm, TransporteXmpp};
 pub use sessao_memoria::SessaoMemoria;
 pub use transporte_ws::TransporteWebSocket;
