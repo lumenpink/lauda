@@ -3301,6 +3301,8 @@ version = "0.6.0-dev.413+20261225.9213990"
 dependencies = [
  "async-trait",
  "chrono",
+ "cochicho-core",
+ "cochicho-ui",
  "console_error_panic_hook",
  "crossterm",
  "dioxus",

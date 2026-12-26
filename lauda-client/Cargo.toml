@@ -7,6 +7,8 @@ description = "Smolclient minimalista em Dioxus para leitura em texto puro e red
 license = "GPL-3.0"
 
 [dependencies]
+cochicho-core = { path = "../cochicho-core" }
+cochicho-ui = { path = "../cochicho-ui" }
 lauda-types = { path = "../lauda-types" }
 lauda-index = { path = "../lauda-index", default-features = false }
 dioxus = { version = "=0.7.10", default-features = false, features = ["macro", "html", "signals", "hooks", "launch", "document"] }

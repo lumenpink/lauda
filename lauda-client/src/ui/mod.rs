@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 use lauda_types::{MailboxInfo, Message, MessageEnvelope};
 
 pub mod calendar_view;
+pub mod cochicho_view;
 pub mod compose_view;
 pub mod contacts_view;
 pub mod inbox_view;
@@ -12,6 +13,7 @@ pub mod rules_view;
 pub mod state;
 
 use calendar_view::CalendarView;
+use cochicho_view::CochichoView;
 use compose_view::ComposeView;
 use contacts_view::ContactsView;
 use inbox_view::InboxView;
@@ -84,6 +86,7 @@ pub fn App() -> Element {
                         Screen::MessageDetail(_)
                         | Screen::Compose { .. }
                         | Screen::Contacts
+                        | Screen::Cochicho
                         | Screen::Calendar
                         | Screen::Rules { .. } => {
                             screen.set(Screen::Inbox);
@@ -100,6 +103,7 @@ pub fn App() -> Element {
                                 Screen::MessageDetail(_)
                                 | Screen::Compose { .. }
                                 | Screen::Contacts
+                                | Screen::Cochicho
                                 | Screen::Calendar
                                 | Screen::Rules { .. } => {
                                     screen.set(Screen::Inbox);
@@ -133,6 +137,7 @@ pub fn App() -> Element {
             Screen::MessageDetail(_)
                 | Screen::Compose { .. }
                 | Screen::Contacts
+                | Screen::Cochicho
                 | Screen::Calendar
                 | Screen::Rules { .. }
         );
@@ -605,6 +610,12 @@ pub fn App() -> Element {
                     },
                     Screen::Contacts => rsx! {
                         ContactsView {
+                            screen,
+                            session,
+                        }
+                    },
+                    Screen::Cochicho => rsx! {
+                        CochichoView {
                             screen,
                             session,
                         }

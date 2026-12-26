@@ -444,6 +444,11 @@ pub fn InboxView(
                         }
                         button {
                             style: "background: #fff; color: #0a0a0a; border: 2px solid #0a0a0a; padding: 0.4rem 0.8rem; font-weight: bold; cursor: pointer; box-shadow: 2px 2px 0 #0a0a0a; white-space: nowrap;",
+                            onclick: move |_| screen.set(Screen::Cochicho),
+                            "💬 COCHICHO"
+                        }
+                        button {
+                            style: "background: #fff; color: #0a0a0a; border: 2px solid #0a0a0a; padding: 0.4rem 0.8rem; font-weight: bold; cursor: pointer; box-shadow: 2px 2px 0 #0a0a0a; white-space: nowrap;",
                             onclick: move |_| screen.set(Screen::Rules { initial_rule: None }),
                             "⚙ REGRAS"
                         }
